@@ -94,10 +94,14 @@ export function useScreenplay(id: number) {
    * Change the document. Edits with the same `group` key within a second share
    * one undo step (typing in one element).
    */
+  const readOnly = q.data?.access === 'viewer';
+  const readOnlyRef = useRef(readOnly);
+  readOnlyRef.current = readOnly;
+
   const update = useCallback(
     (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string, opts?: { history?: boolean }) => {
       const cur = docRef.current;
-      if (!cur) return;
+      if (!cur || readOnlyRef.current) return;
       const next = fn(cur);
       if (next === cur) return;
       const now = Date.now();
@@ -145,6 +149,7 @@ export function useScreenplay(id: number) {
 
   const setTitle = useCallback(
     (t: string) => {
+      if (readOnlyRef.current) return;
       titleRef.current = t;
       setTitleState(t);
       dirty.current = true;
@@ -203,12 +208,24 @@ export function useScreenplay(id: number) {
     throw new Error('Still saving; try again in a moment');
   }, [save]);
 
-  const setDetail = useCallback((d: Detail) => qc.setQueryData(['screenplay', id], d), [id, qc]);
+  // Most actions return the detail without sharing info; keep what we had.
+  const setDetail = useCallback(
+    (d: Detail) =>
+      qc.setQueryData<Detail>(['screenplay', id], (prev) => ({
+        ...d,
+        access: d.access ?? prev?.access,
+        owner: d.owner ?? prev?.owner,
+        shares: d.shares ?? prev?.shares,
+      })),
+    [id, qc],
+  );
 
   return {
     query: q,
     detail: q.data,
     setDetail,
+    /** Shared with you to view only: nothing can be changed. */
+    readOnly,
     doc,
     title,
     setTitle,

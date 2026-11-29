@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Clapperboard, FileUp, Plus } from 'lucide-react';
+import { Clapperboard, FileUp, Plus, Share2 } from 'lucide-react';
 import * as api from '../api/screenplays';
 import type { ScreenplayDoc } from '../api/screenplays';
 import { Alert, EmptyState, Field, Loading, Modal, PageHeader, errorMessage } from '../components/ui';
@@ -109,6 +109,15 @@ export function ScreenplaysPage() {
                 {s.scenes} scene{s.scenes === 1 ? '' : 's'} · {s.shots} shot{s.shots === 1 ? '' : 's'} · {s.characters} character{s.characters === 1 ? '' : 's'}
               </span>
               <span className="field-hint">Edited {new Date(`${s.updatedAt.replace(' ', 'T')}Z`).toLocaleString()}</span>
+              {s.sharedBy ? (
+                <span className="sp-shared-chip">
+                  <Share2 size={11} /> {s.sharedBy} · {s.role === 'editor' ? 'Can edit' : 'Can view'}
+                </span>
+              ) : s.sharedWith > 0 ? (
+                <span className="sp-shared-chip">
+                  <Share2 size={11} /> Shared with {s.sharedWith}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>

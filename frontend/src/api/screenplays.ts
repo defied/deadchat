@@ -171,6 +171,22 @@ export interface ScreenplaySummary {
   scenes: number;
   shots: number;
   characters: number;
+  /** Your access: your own, or shared with you to view or edit. */
+  role: Access;
+  /** Who shared it with you (null for your own). */
+  sharedBy: string | null;
+  /** How many members it's shared with. */
+  sharedWith: number;
+}
+
+export type Access = 'owner' | 'editor' | 'viewer';
+
+export interface ScreenplayShare {
+  userId: number;
+  username: string;
+  role: 'viewer' | 'editor';
+  /** False when an admin hasn't given them the Screenplay section. */
+  canOpen: boolean;
 }
 
 export interface Pitch {
@@ -255,6 +271,10 @@ export interface Detail {
     lastReady: Record<string, ScreenplayMedia>;
     other: ScreenplayMedia[];
   };
+  /** Sent with the screenplay itself and sharing changes; kept across other updates. */
+  access?: Access;
+  owner?: string;
+  shares?: ScreenplayShare[];
 }
 
 export async function listScreenplays(): Promise<ScreenplaySummary[]> {
@@ -283,6 +303,22 @@ export async function saveScreenplay(
 
 export async function deleteScreenplay(id: number): Promise<void> {
   await client.delete(`/api/screenplays/${id}`);
+}
+
+export async function listMembers(): Promise<Array<{ id: number; username: string }>> {
+  const { data } = await client.get<{ members: Array<{ id: number; username: string }> }>('/api/screenplays/members');
+  return data.members;
+}
+
+export async function shareScreenplay(id: number, userId: number, role: 'viewer' | 'editor'): Promise<Detail> {
+  const { data } = await client.put<Detail>(`/api/screenplays/${id}/shares/${userId}`, { role });
+  return data;
+}
+
+/** Stop sharing with someone, or leave a screenplay shared with you (your own id). */
+export async function unshareScreenplay(id: number, userId: number): Promise<Detail | { left: true }> {
+  const { data } = await client.delete<Detail | { left: true }>(`/api/screenplays/${id}/shares/${userId}`);
+  return data;
 }
 
 export async function renderNow(id: number): Promise<Detail> {

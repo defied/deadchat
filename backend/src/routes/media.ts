@@ -1,3 +1,4 @@
+import { mediaSharedWith } from '../services/screenplay/shares';
 import { Router, Request, Response } from 'express';
 import fs from 'fs';
 import multer from 'multer';
@@ -51,7 +52,8 @@ router.get('/', (req: Request, res: Response): void => {
 router.get('/:id', (req: Request, res: Response): void => {
   const media = getMedia(parseInt(String(req.params.id), 10));
   if (!media) { res.status(404).json({ error: 'Not found' }); return; }
-  if (media.user_id !== req.user!.id && req.user!.role !== 'admin') {
+  // Also open to members a screenplay using this file is shared with.
+  if (media.user_id !== req.user!.id && req.user!.role !== 'admin' && !mediaSharedWith(media.id, req.user!.id)) {
     res.status(403).json({ error: 'Forbidden' }); return;
   }
 
