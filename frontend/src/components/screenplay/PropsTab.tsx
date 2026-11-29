@@ -11,6 +11,7 @@ import { newId, propsByShot } from './format';
 import { SpImage } from './media';
 import { Tile, msg } from './ShotFinder';
 import { SearchWords } from './SearchWords';
+import { commentable } from './access';
 
 interface Props {
   screenplayId: number;
@@ -132,17 +133,17 @@ function PropForm({
   return (
     <div className="sp-char-form">
       <div className="sp-char-top">
-        <input className="sp-char-name" value={p.name} onChange={(e) => set({ name: e.target.value }, 'name')} placeholder="Name, as the script calls it" aria-label="Name" autoFocus={!p.name} />
+        <input {...commentable(`prop:${p.id}:name`, `${p.name || 'Prop'} · name`)} className="sp-char-name" value={p.name} onChange={(e) => set({ name: e.target.value }, 'name')} placeholder="Name, as the script calls it" aria-label="Name" autoFocus={!p.name} />
         <button className="btn btn-danger btn-sm" onClick={onDelete}>
           <Trash2 size={14} /> Delete
         </button>
       </div>
       <p className="field-hint">{shots.length ? `Mentioned in shot ${shots.join(', ')}.` : 'Not mentioned in any shot yet: the script must use its name or one of the other names below.'}</p>
       <Field label="Also called" hint="Other words the script uses for it, separated by commas, e.g. “the blade, cleaver”.">
-        <input value={p.aliases ?? ''} onChange={(e) => set({ aliases: e.target.value }, 'aliases')} />
+        <input {...commentable(`prop:${p.id}:aliases`, `${p.name || 'Prop'} · aliases`)} value={p.aliases ?? ''} onChange={(e) => set({ aliases: e.target.value }, 'aliases')} />
       </Field>
       <Field label="What it looks like" hint="Used when the AI puts it into a frame, and to search for photos.">
-        <textarea rows={3} value={p.description ?? ''} onChange={(e) => set({ description: e.target.value }, 'description')} placeholder="e.g. a battered red rotary phone with a coiled cord" />
+        <textarea {...commentable(`prop:${p.id}:description`, `${p.name || 'Prop'} · description`)} rows={3} value={p.description ?? ''} onChange={(e) => set({ description: e.target.value }, 'description')} placeholder="e.g. a battered red rotary phone with a coiled cord" />
       </Field>
 
       <h3 className="sp-h3">Photos</h3>

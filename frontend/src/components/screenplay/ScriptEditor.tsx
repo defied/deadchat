@@ -4,7 +4,7 @@
 // element they're pinned to.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Clapperboard } from 'lucide-react';
+import { Clapperboard, MessageSquarePlus } from 'lucide-react';
 import type { Character, Detail, ElementType, ScreenplayDoc, ScriptElement, Shot } from '../../api/screenplays';
 import { summarizeShot } from '../../api/screenplays';
 import {
@@ -29,6 +29,8 @@ import {
 } from './format';
 import { ShotRail } from './ShotRail';
 import { useReadOnly } from './access';
+import { moveCaret } from './merge';
+import { useCollab } from './collab';
 
 interface Props {
   screenplayId: number;
@@ -86,11 +88,23 @@ const Row = memo(function Row({
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   const readOnly = useReadOnly();
+  // When someone else's edit changes this line while you're in it, keep your caret where it was.
+  const shown = useRef(el.text);
+  const typed = useRef(el.text);
+  const sel = useRef<[number, number]>([0, 0]);
+  const remember = (t: HTMLTextAreaElement) => (sel.current = [t.selectionStart, t.selectionEnd]);
   useLayoutEffect(() => {
     const t = ref.current;
     if (!t) return;
     t.style.height = '0px';
     t.style.height = `${t.scrollHeight}px`;
+    if (el.text !== shown.current && el.text !== typed.current && document.activeElement === t) {
+      const [a, b] = sel.current;
+      t.setSelectionRange(moveCaret(shown.current, el.text, a), moveCaret(shown.current, el.text, b));
+      remember(t);
+    }
+    shown.current = el.text;
+    typed.current = el.text;
   }, [el.text, el.type]);
   const canShot = el.type === 'scene' || el.type === 'action' || el.type === 'shot' || el.type === 'general' || el.type === 'centered';
   return (
@@ -113,11 +127,20 @@ const Row = memo(function Row({
           readOnly={readOnly}
           spellCheck={!readOnly}
           aria-label={LABEL[el.type]}
+          data-comment-key={`el:${el.id}`}
+          data-comment-own="1"
           placeholder={index === 0 && !el.text ? 'INT. LOCATION - DAY' : undefined}
-          onChange={(e) => onText(index, e.target.value, e.target.selectionStart)}
+          onChange={(e) => {
+            typed.current = e.target.value;
+            remember(e.target);
+            onText(index, e.target.value, e.target.selectionStart);
+          }}
           onKeyDown={(e) => onKey(e, index)}
           onFocus={() => onFocus(index)}
-          onSelect={(e) => canShot && !readOnly && onSelectText(index, e.currentTarget)}
+          onSelect={(e) => {
+            remember(e.currentTarget);
+            if (canShot && !readOnly) onSelectText(index, e.currentTarget);
+          }}
           onBlur={(e) => onSelectText(index, e.currentTarget)}
         />
         {hasShot && <Clapperboard size={11} className="sp-row-shotmark" aria-hidden />}
@@ -318,6 +341,18 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
     }
     setSel({ index, start, end, top: node.getBoundingClientRect().top - page.getBoundingClientRect().top });
   }, []);
+
+  const collab = useCollab();
+  const commentOnSelection = () => {
+    const cur = sel;
+    const el = cur ? elsRef.current[cur.index] : null;
+    if (!cur || !el || !collab) return;
+    let scene = 0;
+    for (let i = 0; i <= cur.index; i++) if (elsRef.current[i].type === 'scene') scene++;
+    const label = `${scene ? `Scene ${scene} · ` : ''}${LABEL[el.type]}`;
+    collab.startComment({ field: `el:${el.id}`, label, quote: el.text.slice(cur.start, cur.end), start: cur.start, end: cur.end });
+    setSel(null);
+  };
 
   const addShotFromSelection = useCallback((): boolean => {
     const cur = sel;
@@ -529,6 +564,11 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
           // replaced while it's pressed (button:active scales it), which made
           // it jump away from the cursor before the click finished.
           <div className="sp-shot-from-sel-at" style={{ top: sel.top }}>
+            {collab?.canComment && (
+              <button className="sp-shot-from-sel sp-comment-from-sel" onMouseDown={(e) => e.preventDefault()} onClick={commentOnSelection} title="Comment on the highlighted text">
+                <MessageSquarePlus size={13} /> Comment
+              </button>
+            )}
             <button
               className="sp-shot-from-sel"
               onMouseDown={(e) => e.preventDefault()}

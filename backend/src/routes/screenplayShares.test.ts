@@ -22,14 +22,19 @@ const { createToken } = require('../services/apiTokens') as typeof import('../se
 
 let server: Server;
 let base = '';
+let wss: { close: () => void };
 before(async () => {
   runMigrations();
   const app = (require('../app') as typeof import('../app')).default; // eslint-disable-line @typescript-eslint/no-require-imports
   server = app.listen(0);
+  wss = (require('../ws') as typeof import('../ws')).createWebSocketServer(server); // eslint-disable-line @typescript-eslint/no-require-imports
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
-after(() => server.close());
+after(() => {
+  wss.close();
+  server.close();
+});
 
 const mk = (name: string, role = 'user', tabs: string | null = null) => {
   const id = Number(db.prepare('INSERT INTO users (username, email, password_hash, role, tabs) VALUES (?, ?, ?, ?, ?)').run(name, `${name}@t`, hashPassword('x'), role, tabs).lastInsertRowid);
@@ -91,4 +96,80 @@ test('screenplays: owner shares with view or edit; viewers read, editors write, 
   assert.equal(await open(viewer), 403);
   void noTab;
   void createToken;
+});
+
+test('screenplay comments: editors and the owner comment and resolve; viewers only read; authors edit; authors or the owner delete', async () => {
+  const owner = mk('cm_owner');
+  const editor = mk('cm_editor');
+  const viewer = mk('cm_viewer');
+  const id = (await call(owner, 'POST', '/api/screenplays', { title: 'Comments' })).body.screenplay.id as number;
+  await call(owner, 'PUT', `/api/screenplays/${id}/shares/${editor.id}`, { role: 'editor' });
+  await call(owner, 'PUT', `/api/screenplays/${id}/shares/${viewer.id}`, { role: 'viewer' });
+
+  const made = await call(editor, 'POST', `/api/screenplays/${id}/comments`, { tab: 'script', field: 'el:abc', label: 'Scene 1 · Action', quote: 'rain', start: 4, end: 8, body: 'More rain?' });
+  assert.equal(made.status, 200);
+  const thread = made.body.comment.id as number;
+  assert.equal((await call(viewer, 'POST', `/api/screenplays/${id}/comments`, { field: 'el:abc', body: 'Me too' })).status, 403);
+  assert.equal((await call(editor, 'POST', `/api/screenplays/${id}/comments`, { body: 'No highlight' })).status, 400);
+
+  // Resolve, then a reply reopens it.
+  await call(owner, 'PATCH', `/api/screenplays/${id}/comments/${thread}`, { resolved: true });
+  let list = (await call(viewer, 'GET', `/api/screenplays/${id}/comments`)).body.comments;
+  assert.equal(list[0].resolvedBy, 'cm_owner');
+  list = (await call(owner, 'POST', `/api/screenplays/${id}/comments`, { parentId: thread, body: 'Yes, heavier' })).body.comments;
+  assert.equal(list.length, 2);
+  assert.equal(list[0].resolvedAt, null);
+  assert.equal(list[1].field, 'el:abc');
+
+  // Only the author edits; the owner can delete anyone's (with its replies).
+  assert.equal((await call(owner, 'PATCH', `/api/screenplays/${id}/comments/${thread}`, { body: 'Hijack' })).status, 403);
+  assert.equal((await call(editor, 'PATCH', `/api/screenplays/${id}/comments/${thread}`, { body: 'More rain, please' })).body.comments[0].body, 'More rain, please');
+  const reply = list[1].id as number;
+  assert.equal((await call(editor, 'DELETE', `/api/screenplays/${id}/comments/${reply}`)).status, 403);
+  assert.deepEqual((await call(owner, 'DELETE', `/api/screenplays/${id}/comments/${thread}`)).body.comments, []);
+});
+
+test('screenplay rooms: who is here, and saves reach everyone else', async () => {
+  const { WebSocket } = await import('ws');
+  const owner = mk('rm_owner');
+  const editor = mk('rm_editor');
+  const stranger = mk('rm_stranger');
+  const id = (await call(owner, 'POST', '/api/screenplays', { title: 'Rooms' })).body.screenplay.id as number;
+  await call(owner, 'PUT', `/api/screenplays/${id}/shares/${editor.id}`, { role: 'editor' });
+  const open = async (u: { auth: string }) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws?token=${encodeURIComponent(u.auth.slice(7))}`);
+    const got: Array<Record<string, unknown>> = [];
+    ws.on('message', (m) => got.push(JSON.parse(String(m))));
+    await new Promise((r) => ws.once('open', r));
+    const wait = async (pred: (m: Record<string, unknown>) => boolean) => {
+      for (let i = 0; i < 50; i++) {
+        const hit = got.find(pred);
+        if (hit) return hit;
+        await new Promise((r) => setTimeout(r, 40));
+      }
+      throw new Error('timed out');
+    };
+    return { ws, got, wait };
+  };
+  const a = await open(owner);
+  const b = await open(editor);
+  const c = await open(stranger);
+  a.ws.send(JSON.stringify({ type: 'sp:join', id, clientId: 'a1', tab: 'script' }));
+  b.ws.send(JSON.stringify({ type: 'sp:join', id, clientId: 'b1', tab: 'characters' }));
+  c.ws.send(JSON.stringify({ type: 'sp:join', id, clientId: 'c1', tab: 'script' }));
+  await c.wait((m) => m.type === 'sp:denied');
+  const seen = await a.wait((m) => m.type === 'sp:presence' && (m.people as unknown[]).length === 2);
+  assert.deepEqual((seen.people as Array<{ username: string }>).map((p) => p.username).sort(), ['rm_editor', 'rm_owner']);
+  b.ws.send(JSON.stringify({ type: 'sp:where', id, clientId: 'b1', tab: 'characters', field: 'char:k1:backstory' }));
+  await a.wait((m) => m.type === 'sp:presence' && (m.people as Array<{ field: string | null }>).some((p) => p.field === 'char:k1:backstory'));
+
+  const v = (await call(owner, 'GET', `/api/screenplays/${id}`)).body.screenplay.version;
+  await call(owner, 'PUT', `/api/screenplays/${id}`, { version: v, title: 'Rooms 2' });
+  const changed = await b.wait((m) => m.type === 'sp:changed');
+  assert.equal(changed.version, v + 1);
+  assert.ok(!c.got.some((m) => m.type === 'sp:changed'), 'strangers hear nothing');
+  b.ws.close();
+  await a.wait((m) => m.type === 'sp:presence' && (m.people as unknown[]).length === 1);
+  a.ws.close();
+  c.ws.close();
 });

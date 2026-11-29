@@ -15,6 +15,7 @@ import { AdjustmentNotes } from './AdjustmentNotes';
 import { ShotFinder } from './ShotFinder';
 import { RecreateFrame } from './RecreateFrame';
 import { ShotSetupDialog } from './ShotSetup';
+import { commentable } from './access';
 
 const LENSES = [14, 18, 24, 35, 50, 85, 100, 135];
 const GAP = 12;
@@ -302,6 +303,7 @@ function ShotCard({
           )}
         </span>
         <textarea
+          {...commentable(`shot:${shot.id}:summary`, 'Shot · what the camera sees')}
           rows={2}
           value={shot.summary ?? ''}
           placeholder={shot.excerpt ? 'Summarizing the highlighted text…' : 'What the camera sees, e.g. “Jane grips a knife at the kitchen counter.”'}
@@ -391,7 +393,7 @@ function ShotCard({
       <div className="sp-shot-fields">
         <label className="wide">
           <span>Shot type</span>
-          <input list="sp-shot-types" value={shot.type ?? ''} placeholder="Wide establishing…" onChange={(e) => onPatch({ type: e.target.value }, 'type')} />
+          <input {...commentable(`shot:${shot.id}:type`, 'Shot · type')} list="sp-shot-types" value={shot.type ?? ''} placeholder="Wide establishing…" onChange={(e) => onPatch({ type: e.target.value }, 'type')} />
         </label>
         <label>
           <span>Seconds</span>
@@ -430,7 +432,7 @@ function ShotCard({
             <Music size={11} /> Music
             {cue?.status === 'pending' && <Loader2 size={11} className="spin" />}
           </span>
-          <textarea rows={1} value={shot.music ?? ''} placeholder="e.g. sparse piano, melancholy, slow" onChange={(e) => onPatch({ music: e.target.value }, 'music')} />
+          <textarea {...commentable(`shot:${shot.id}:music`, 'Shot · music')} rows={1} value={shot.music ?? ''} placeholder="e.g. sparse piano, melancholy, slow" onChange={(e) => onPatch({ music: e.target.value }, 'music')} />
         </label>
         {cue?.status === 'failed' && <div className="sp-shot-warn wide"><AlertTriangle size={12} /> {cue.error}</div>}
         <ShotImages shot={shot} detail={detail} onPatch={onPatch} />
@@ -438,7 +440,7 @@ function ShotCard({
         <AdjustmentNotes shot={shot} plan={plan} onChange={(adjustments) => onPatch({ adjustments }, 'adjustments')} />
         <label className="wide">
           <span>Notes</span>
-          <textarea rows={1} value={shot.notes ?? ''} placeholder="Blocking, movement, VFX… (for you; not used for the frame)" onChange={(e) => onPatch({ notes: e.target.value }, 'notes')} />
+          <textarea {...commentable(`shot:${shot.id}:notes`, 'Shot · notes')} rows={1} value={shot.notes ?? ''} placeholder="Blocking, movement, VFX… (for you; not used for the frame)" onChange={(e) => onPatch({ notes: e.target.value }, 'notes')} />
         </label>
       </div>
       {settingUp && (

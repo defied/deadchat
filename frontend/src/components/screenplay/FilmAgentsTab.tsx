@@ -7,6 +7,7 @@ import { Bot, ChevronDown, ChevronRight, Eye, Loader2, RotateCcw } from 'lucide-
 import * as api from '../../api/screenplays';
 import type { FilmAgent, ScreenplayDoc } from '../../api/screenplays';
 import { msg } from './ShotFinder';
+import { commentable } from './access';
 
 export function FilmAgentsTab({ doc, update }: { doc: ScreenplayDoc; update: (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string) => void }) {
   const [agents, setAgents] = useState<FilmAgent[] | null>(null);
@@ -63,7 +64,7 @@ function AgentCard({ agent: a, own, onChange }: { agent: FilmAgent; own?: string
           </button>
         )}
       </header>
-      <textarea rows={Math.min(16, Math.max(4, Math.ceil((own ?? a.instructions).length / 110)))} value={own ?? a.instructions} onChange={(e) => onChange(e.target.value)} spellCheck />
+      <textarea {...commentable(`agent:${a.id}`, `Film agents · ${a.name}`)} rows={Math.min(16, Math.max(4, Math.ceil((own ?? a.instructions).length / 110)))} value={own ?? a.instructions} onChange={(e) => onChange(e.target.value)} spellCheck />
       {a.format && (
         <button className="sp-agent-format-toggle" onClick={() => setShowFormat(!showFormat)}>
           {showFormat ? <ChevronDown size={12} /> : <ChevronRight size={12} />} Output format (fixed)

@@ -4,6 +4,7 @@ import { authenticateWs, WsUser } from './auth';
 import { handleChatMessage, cancelGeneration } from './chatHandler';
 import { hasTab } from '../services/tabs';
 import { mustChangePassword } from '../middleware/auth';
+import { handleScreenplayMessage, leaveAll } from './screenplayRooms';
 
 export function createWebSocketServer(server: HttpServer): WebSocketServer {
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -40,6 +41,11 @@ export function createWebSocketServer(server: HttpServer): WebSocketServer {
             ws.send(JSON.stringify({ type: 'error', sessionId: data.sessionId, message: 'Nothing to stop' }));
           }
           break;
+        case 'sp:join':
+        case 'sp:where':
+        case 'sp:leave':
+          handleScreenplayMessage(ws, user, data);
+          break;
         case 'ping':
           ws.send(JSON.stringify({ type: 'pong' }));
           break;
@@ -49,6 +55,7 @@ export function createWebSocketServer(server: HttpServer): WebSocketServer {
     });
 
     ws.on('close', () => {
+      leaveAll(ws);
       console.log(`[ws] User disconnected: ${user.username} (id: ${user.id})`);
     });
 

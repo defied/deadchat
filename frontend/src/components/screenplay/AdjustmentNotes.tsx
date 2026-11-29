@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { AlertTriangle, Loader2, Plus, SlidersHorizontal, X } from 'lucide-react';
 import type { Adjustment, Shot, ShotPlanView } from '../../api/screenplays';
 import { newId } from './format';
+import { commentable } from './access';
 
 /**
  * Fine-tuning notes for a shot's frame ("night, not day", "no cars", "lower
@@ -32,7 +33,7 @@ export function AdjustmentNotes({ shot, plan, onChange, hint }: { shot: Shot; pl
       {notes.map((n) => (
         <div key={n.id} className={`sp-adj-row ${n.off ? 'off' : ''}`}>
           <input type="checkbox" checked={!n.off} onChange={(e) => set(n.id, { off: e.target.checked ? undefined : true })} title={n.off ? 'Apply this note' : 'Stop applying this note (keeps it)'} />
-          <textarea rows={1} value={n.text} onChange={(e) => set(n.id, { text: e.target.value })} aria-label="Adjustment note" />
+          <textarea {...commentable(`shot:${shot.id}:adj:${n.id}`, 'Shot · adjustment note')} rows={1} value={n.text} onChange={(e) => set(n.id, { text: e.target.value })} aria-label="Adjustment note" />
           <button className="icon-btn" title="Remove note" onClick={() => onChange(notes.filter((x) => x.id !== n.id))}>
             <X size={12} />
           </button>
