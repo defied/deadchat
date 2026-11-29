@@ -15,6 +15,8 @@ import {
   FileUp,
   Image as ImageIcon,
   Keyboard,
+  LogOut,
+  Share2,
   LayoutGrid,
   Loader2,
   Package,
@@ -44,6 +46,9 @@ import { PitchTab } from '../components/screenplay/PitchTab';
 import { SoundTab } from '../components/screenplay/SoundTab';
 import { ScreenplayActionsContext } from '../components/screenplay/actions';
 import { useScreenplay } from '../components/screenplay/useScreenplay';
+import { ScreenplayShareDialog } from '../components/screenplay/ShareDialog';
+import { ReadOnlyContext } from '../components/screenplay/access';
+import { useAuth } from '../hooks/useAuth';
 import { ELEMENTS, download, pageStarts, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
 
 const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -59,11 +64,16 @@ export function ScreenplayPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const { user } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement | null>(null);
   const actions = useMemo(() => ({ screenplayId: id, flush: s.flush, setDetail: s.setDetail }), [id, s.flush, s.setDetail]);
 
   const doc = s.doc;
+  // Before the detail loads, act as the owner (the common case); the server enforces either way.
+  const isOwner = (s.detail?.access ?? 'owner') === 'owner';
+  const shareCount = s.detail?.shares?.length ?? 0;
   const onCurrentType = useCallback((t: ElementType | null) => setCurType(t), []);
   const openPlan = useCallback(
     (sceneId: string, shotId: string) => navigate(`/screenplays/${id}/plan?scene=${sceneId}&shot=${shotId}`),
@@ -121,13 +131,14 @@ export function ScreenplayPage() {
 
   return (
     <ScreenplayActionsContext.Provider value={actions}>
+    <ReadOnlyContext.Provider value={s.readOnly}>
     <BackgroundProvider screenplayId={id} doc={doc} update={s.update} flush={s.flush} onOpenScript={() => tab !== 'script' && navigate(`/screenplays/${id}/script`)}>
     <div className="page sp-page-shell">
       <div className="sp-header">
         <Link to="/screenplays" className="icon-btn" title="All screenplays">
           <ChevronLeft size={18} />
         </Link>
-        <input className="sp-title" value={s.title} onChange={(e) => s.setTitle(e.target.value)} aria-label="Title" />
+        <input className="sp-title" value={s.title} onChange={(e) => s.setTitle(e.target.value)} readOnly={s.readOnly} aria-label="Title" />
         <span className={`sp-save ${s.saveState}`}>
           {s.saveState === 'saving' ? <Loader2 size={12} className="spin" /> : s.saveState === 'saved' ? <Check size={12} /> : s.saveState === 'unsaved' ? null : <AlertTriangle size={12} />} {saveLabel}
         </span>
@@ -145,25 +156,57 @@ export function ScreenplayPage() {
               <button onClick={() => exportAs('pdf')}>Print / save as PDF</button>
               <button onClick={() => exportAs('fdx')}>Export Final Draft (.fdx)</button>
               <button onClick={() => exportAs('fountain')}>Export Fountain (.fountain)</button>
+              {!s.readOnly && (
+                <>
+                  <hr />
+                  <button onClick={() => importRef.current?.click()}>
+                    <FileUp size={13} /> Import over this script…
+                  </button>
+                </>
+              )}
               <hr />
-              <button onClick={() => importRef.current?.click()}>
-                <FileUp size={13} /> Import over this script…
-              </button>
-              <hr />
-              <button
-                className="danger"
-                onClick={async () => {
-                  if (!window.confirm(`Delete “${s.title}” and everything generated for it?`)) return;
-                  await api.deleteScreenplay(id);
-                  navigate('/screenplays');
-                }}
-              >
-                <Trash2 size={13} /> Delete screenplay
-              </button>
+              {isOwner ? (
+                <button
+                  className="danger"
+                  onClick={async () => {
+                    if (!window.confirm(`Delete “${s.title}” and everything generated for it?`)) return;
+                    await api.deleteScreenplay(id);
+                    navigate('/screenplays');
+                  }}
+                >
+                  <Trash2 size={13} /> Delete screenplay
+                </button>
+              ) : (
+                <button
+                  className="danger"
+                  onClick={async () => {
+                    if (!user || !window.confirm(`Leave “${s.title}”? It won’t be in your list any more until ${s.detail?.owner || 'the owner'} shares it again.`)) return;
+                    try {
+                      await api.unshareScreenplay(id, Number(user.id));
+                      navigate('/screenplays');
+                    } catch (e) {
+                      setError(errorMessage(e));
+                    }
+                  }}
+                >
+                  <LogOut size={13} /> Leave screenplay
+                </button>
+              )}
             </div>
           )}
         </div>
-        <button className="btn btn-sm" onClick={() => setSettingsOpen(true)} title="Look, image model, title page">
+        {isOwner ? (
+          <button className="btn btn-sm" onClick={() => setSharing(true)} title="Share with other members">
+            <Share2 size={14} /> {shareCount ? `Shared · ${shareCount}` : 'Share'}
+          </button>
+        ) : (
+          s.detail?.access && (
+            <span className="sp-shared-chip" title={`Shared with you by ${s.detail.owner}`}>
+              <Share2 size={12} /> {s.detail.owner} · {s.readOnly ? 'Can view' : 'Can edit'}
+            </span>
+          )
+        )}
+        <button className="btn btn-sm" onClick={() => setSettingsOpen(true)} title="Look, image model, title page" disabled={s.readOnly}>
           <Settings size={14} />
         </button>
         <input ref={importRef} type="file" accept=".fountain,.spmd,.txt,.fdx" hidden onChange={(e) => e.target.files?.[0] && importInto(e.target.files[0])} />
@@ -175,6 +218,11 @@ export function ScreenplayPage() {
           <button className="btn btn-sm" onClick={() => void s.resolveConflict('theirs')}>Load the saved version</button>{' '}
           <button className="btn btn-sm" onClick={() => void s.resolveConflict('mine')}>Keep this version</button>
         </Alert>
+      )}
+      {s.readOnly && (
+        <div className="sp-readonly-note">
+          {s.detail?.owner} shared this screenplay with you to view. You can read it and play everything; ask them for edit access to change it.
+        </div>
       )}
       {s.saveState === 'error' && s.saveError && <Alert>Couldn’t save: {s.saveError}. Retrying as you type.</Alert>}
       {error && <Alert>{error}</Alert>}
@@ -317,8 +365,10 @@ export function ScreenplayPage() {
 
       {settingsOpen && <SettingsModal doc={doc} title={s.title} update={s.update} onClose={() => setSettingsOpen(false)} />}
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
+      {sharing && s.detail && <ScreenplayShareDialog id={id} title={s.title} detail={s.detail} onChange={s.setDetail} onClose={() => setSharing(false)} />}
     </div>
     </BackgroundProvider>
+    </ReadOnlyContext.Provider>
     </ScreenplayActionsContext.Provider>
   );
 }

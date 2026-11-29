@@ -11,6 +11,7 @@ import multer from 'multer';
 import { saveMedia, saveMediaFile } from '../services/mediaStore';
 import { createHunt, getHunt, keepCandidate, listHunts } from '../services/screenplay/sounds/gatherer';
 import { summarizeShot } from '../services/screenplay/summarize';
+import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { createMentorJob, getMentorJob, markApplied, openMentorJobs } from '../services/screenplay/mentorJobs';
 import { SETUP_FIELDS, cleanSetup, type SetupField } from '../services/screenplay/cinema';
@@ -51,17 +52,25 @@ async function wrap(res: Response, fn: () => Promise<unknown> | unknown): Promis
       res.status(409).json({ error: e.message, current: e.current });
       return;
     }
-    if (!res.headersSent) res.status(400).json({ error: (e as Error).message });
+    if (!res.headersSent) res.status((e as { status?: number }).status ?? 400).json({ error: (e as Error).message });
   }
 }
 
+// Owner, admin, or a member it's shared with. Reading needs view access;
+// anything that changes the screenplay (any other method) needs edit access.
 function owned(req: Request, res: Response, next: NextFunction): void {
   const sp = store.getScreenplay(Number(req.params.id));
-  if (!sp || (sp.userId !== req.user!.id && req.user!.role !== 'admin')) {
+  const access = sp ? accessTo(sp.id, sp.userId, req.user!) : null;
+  if (!sp || !access) {
     res.status(404).json({ error: 'Screenplay not found' });
     return;
   }
+  if (req.method !== 'GET' && !res.locals.viewEnough && !atLeast(access, 'editor')) {
+    res.status(403).json({ error: 'This screenplay is shared with you to view only' });
+    return;
+  }
   res.locals.sp = sp;
+  res.locals.access = access;
   // This screenplay's own film-agent instructions apply for the rest of the request.
   enterAgentPrompts(sp.doc.agentPrompts);
   next();
@@ -321,7 +330,24 @@ function detail(s: Screenplay) {
 
 // ── routes ───────────────────────────────────────────────────────────────────
 
-router.get('/', (req, res) => wrap(res, () => ({ screenplays: store.listScreenplays(req.user!.id) })));
+router.get('/', (req, res) =>
+  wrap(res, () => {
+    const counts = shareCounts();
+    const own = store.listScreenplays(req.user!.id).map((p) => ({ ...p, role: 'owner' as Access, sharedBy: null as string | null, sharedWith: counts.get(p.id) ?? 0 }));
+    const shared = sharedWith(req.user!.id)
+      .map((x) => {
+        const p = store.getScreenplay(x.screenplayId);
+        if (!p) return null;
+        const summary = store.listScreenplays(p.userId).find((y) => y.id === p.id);
+        return summary ? { ...summary, role: x.role as Access, sharedBy: x.owner, sharedWith: counts.get(p.id) ?? 0 } : null;
+      })
+      .filter((x): x is NonNullable<typeof x> => !!x);
+    return { screenplays: [...own, ...shared].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) };
+  }),
+);
+
+// Members a screenplay can be shared with (before /:id).
+router.get('/members', (req, res) => wrap(res, () => ({ members: shareableMembers(req.user!.id, String(req.query.q ?? '').slice(0, 50)) })));
 
 // The film agents and their default instructions (the Film agents tab).
 router.get('/agents', (_req, res) => wrap(res, () => ({ agents: listAgents() })));
@@ -338,7 +364,40 @@ router.post('/', (req, res) =>
 router.get('/:id', owned, (_req, res) =>
   wrap(res, () => {
     scheduleReconcile(sp(res).id, 250);
-    return detail(sp(res));
+    return withSharing(res, detail(sp(res)));
+  }),
+);
+
+/** Your access, and who else the screenplay is shared with. */
+function withSharing<T extends object>(res: Response, d: T) {
+  const s = sp(res);
+  return { ...d, access: res.locals.access as Access, owner: ownerName(s.userId), shares: listShares(s.id) };
+}
+
+const ownerOnly = (res: Response) => {
+  if (res.locals.access !== 'owner') throw Object.assign(new Error('Only the owner can do that'), { status: 403 });
+};
+
+router.put('/:id/shares/:userId', owned, (req, res) =>
+  wrap(res, () => {
+    ownerOnly(res);
+    const s = sp(res);
+    setShare(s.id, s.userId, Number(req.params.userId), req.body?.role === 'editor' ? 'editor' : 'viewer', req.user!.id);
+    return withSharing(res, detail(s));
+  }),
+);
+
+// The owner removes someone, or a member leaves a screenplay shared with them (viewers too).
+router.delete('/:id/shares/:userId', (_req, res, next) => {
+  res.locals.viewEnough = true; // leaving needs only view access
+  next();
+}, owned, (req, res) =>
+  wrap(res, () => {
+    const s = sp(res);
+    const target = Number(req.params.userId);
+    if (target !== req.user!.id) ownerOnly(res);
+    removeShare(s.id, target);
+    return target === req.user!.id && res.locals.access !== 'owner' ? { left: true } : withSharing(res, detail(s));
   }),
 );
 
@@ -357,6 +416,7 @@ router.put('/:id', owned, (req, res) =>
 
 router.delete('/:id', owned, (_req, res) =>
   wrap(res, () => {
+    ownerOnly(res);
     store.deleteScreenplay(sp(res).id);
     return { ok: true };
   }),

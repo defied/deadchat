@@ -28,6 +28,7 @@ import {
   titleCase,
 } from './format';
 import { ShotRail } from './ShotRail';
+import { useReadOnly } from './access';
 
 interface Props {
   screenplayId: number;
@@ -84,6 +85,7 @@ const Row = memo(function Row({
   register: (id: string, node: HTMLTextAreaElement | null) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
+  const readOnly = useReadOnly();
   useLayoutEffect(() => {
     const t = ref.current;
     if (!t) return;
@@ -108,13 +110,14 @@ const Row = memo(function Row({
           className={`sp-el sp-el-${el.type}`}
           value={el.text}
           rows={1}
-          spellCheck
+          readOnly={readOnly}
+          spellCheck={!readOnly}
           aria-label={LABEL[el.type]}
           placeholder={index === 0 && !el.text ? 'INT. LOCATION - DAY' : undefined}
           onChange={(e) => onText(index, e.target.value, e.target.selectionStart)}
           onKeyDown={(e) => onKey(e, index)}
           onFocus={() => onFocus(index)}
-          onSelect={(e) => canShot && onSelectText(index, e.currentTarget)}
+          onSelect={(e) => canShot && !readOnly && onSelectText(index, e.currentTarget)}
           onBlur={(e) => onSelectText(index, e.currentTarget)}
         />
         {hasShot && <Clapperboard size={11} className="sp-row-shotmark" aria-hidden />}
