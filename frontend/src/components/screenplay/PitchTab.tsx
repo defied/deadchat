@@ -31,6 +31,7 @@ import { Markdown } from '../chat/Markdown';
 import { Alert, EmptyState, errorMessage } from '../ui';
 import { cueName, newId, sceneNumbers, shotBlocks } from './format';
 import { SpImage, useBlobUrl } from './media';
+import { commentable } from './access';
 
 type Update = (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string) => void;
 type Section = 'reel' | 'vision' | 'treatment';
@@ -61,6 +62,7 @@ export function PitchTab({ screenplayId, title, doc, detail, update, flush, setD
         <label className="sp-logline">
           <span>Logline</span>
           <textarea
+            {...commentable('pitch:logline', 'Pitch · logline')}
             rows={2}
             value={pitch.logline ?? ''}
             placeholder="One or two sentences: who wants what, what stands in the way, and what's at stake."
@@ -295,7 +297,7 @@ function ReelEditor({
           <input type="checkbox" checked={reel.openCard !== false} onChange={(e) => setReel((r) => ({ ...r, openCard: e.target.checked ? undefined : false }))} />
           Open on a title card ({title}{doc.pitch?.logline ? ' and the logline' : ''})
         </label>
-        <input value={reel.endCard ?? ''} placeholder="End card text, e.g. a tagline or your contact" onChange={(e) => setReel((r) => ({ ...r, endCard: e.target.value || undefined }), 'reel:end')} aria-label="End card" />
+        <input {...commentable('pitch:reel:end', 'Rip reel · end card')} value={reel.endCard ?? ''} placeholder="End card text, e.g. a tagline or your contact" onChange={(e) => setReel((r) => ({ ...r, endCard: e.target.value || undefined }), 'reel:end')} aria-label="End card" />
       </div>
 
       {reel.items.length === 0 ? (
@@ -325,7 +327,7 @@ function ReelEditor({
                       <span className="cs-warn"><AlertTriangle size={11} /> {src.missing}</span>
                     )}
                   </span>
-                  <input value={it.caption ?? ''} placeholder="Text on screen (optional)" onChange={(e) => setItem(it.id, { caption: e.target.value || undefined }, 'caption')} aria-label="Caption" />
+                  <input {...commentable(`pitch:reel:${it.id}:caption`, 'Rip reel · caption')} value={it.caption ?? ''} placeholder="Text on screen (optional)" onChange={(e) => setItem(it.id, { caption: e.target.value || undefined }, 'caption')} aria-label="Caption" />
                   <div className="sp-reel-timing">
                     {src.kind === 'video' ? (
                       <>
@@ -738,14 +740,14 @@ function Vision({ doc, detail, setPitch }: { doc: ScreenplayDoc; detail?: Detail
       <label className="sp-vision-field wide">
         <span>Director’s statement</span>
         <small className="field-hint">In your own voice: what you see, what you want the audience to feel, and how you’ll get there.</small>
-        <textarea rows={8} value={v.statement ?? ''} onChange={(e) => setV({ statement: e.target.value }, 'statement')} />
+        <textarea {...commentable('pitch:vision:statement', 'Director’s vision · statement')} rows={8} value={v.statement ?? ''} onChange={(e) => setV({ statement: e.target.value }, 'statement')} />
       </label>
       <div className="sp-vision-grid">
         {VISION_FIELDS.map((f) => (
           <label key={f.key} className="sp-vision-field">
             <span>{f.label}</span>
             <small className="field-hint">{f.hint}</small>
-            <textarea rows={f.rows} value={(v[f.key] as string) ?? ''} onChange={(e) => setV({ [f.key]: e.target.value } as Partial<NonNullable<Pitch['vision']>>, f.key)} />
+            <textarea {...commentable(`pitch:vision:${f.key}`, `Director’s vision · ${f.label.toLowerCase()}`)} rows={f.rows} value={(v[f.key] as string) ?? ''} onChange={(e) => setV({ [f.key]: e.target.value } as Partial<NonNullable<Pitch['vision']>>, f.key)} />
           </label>
         ))}
       </div>
@@ -849,6 +851,7 @@ function Treatment({ doc, setPitch }: { doc: ScreenplayDoc; setPitch: (fn: (p: P
         <div className="sp-treatment-preview">{text.trim() ? <Markdown text={text} /> : <p className="field-hint">Nothing written yet.</p>}</div>
       ) : (
         <textarea
+          {...commentable('pitch:treatment', 'Treatment')}
           ref={area}
           className="sp-treatment-text"
           value={text}

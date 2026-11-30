@@ -744,3 +744,47 @@ export async function listFilmAgents(): Promise<FilmAgent[]> {
   const { data } = await client.get<{ agents: FilmAgent[] }>('/api/screenplays/agents');
   return data.agents;
 }
+
+// ── Comments on highlighted text ─────────────────────────────────────────
+
+export interface ScreenplayComment {
+  id: number;
+  parentId: number | null;
+  userId: number | null;
+  username: string;
+  tab: string;
+  /** The text box: "el:<elementId>" in the script, "char:<id>:backstory", "pitch:logline"… */
+  field: string;
+  label: string;
+  quote: string;
+  start: number | null;
+  end: number | null;
+  body: string;
+  resolvedAt: string | null;
+  resolvedBy: string | null;
+  createdAt: string;
+  editedAt: string | null;
+}
+
+export async function listComments(id: number): Promise<ScreenplayComment[]> {
+  const { data } = await client.get<{ comments: ScreenplayComment[] }>(`/api/screenplays/${id}/comments`);
+  return data.comments;
+}
+
+export async function addComment(
+  id: number,
+  c: { parentId?: number; tab?: string; field?: string; label?: string; quote?: string; start?: number; end?: number; body: string },
+): Promise<ScreenplayComment[]> {
+  const { data } = await client.post<{ comments: ScreenplayComment[] }>(`/api/screenplays/${id}/comments`, c);
+  return data.comments;
+}
+
+export async function updateComment(id: number, commentId: number, patch: { body?: string; resolved?: boolean }): Promise<ScreenplayComment[]> {
+  const { data } = await client.patch<{ comments: ScreenplayComment[] }>(`/api/screenplays/${id}/comments/${commentId}`, patch);
+  return data.comments;
+}
+
+export async function deleteComment(id: number, commentId: number): Promise<ScreenplayComment[]> {
+  const { data } = await client.delete<{ comments: ScreenplayComment[] }>(`/api/screenplays/${id}/comments/${commentId}`);
+  return data.comments;
+}

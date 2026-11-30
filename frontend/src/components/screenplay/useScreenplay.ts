@@ -1,17 +1,26 @@
 // The open screenplay: local document state (the source of truth while
-// editing), undo/redo, debounced autosave with version checks, and the
-// server's view of renders, polled while anything is in flight.
+// editing), undo/redo, debounced autosave, merging with what others save
+// at the same time, and the server's view of renders, polled while anything
+// is in flight.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import * as api from '../../api/screenplays';
-import type { Detail, ScreenplayDoc } from '../../api/screenplays';
+import type { Detail, Screenplay, ScreenplayDoc } from '../../api/screenplays';
+import wsManager from '../../api/ws';
+import { merge, mergeText } from './merge';
 
-export type SaveState = 'saved' | 'unsaved' | 'saving' | 'conflict' | 'error';
+export type SaveState = 'saved' | 'unsaved' | 'saving' | 'error';
 
 const SAVE_DELAY = 900;
 const HISTORY = 300;
+
+/** One undo step: the document just before and just after it. */
+interface Step {
+  before: ScreenplayDoc;
+  after: ScreenplayDoc;
+}
 
 export function useScreenplay(id: number) {
   const qc = useQueryClient();
@@ -34,61 +43,104 @@ export function useScreenplay(id: number) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const docRef = useRef<ScreenplayDoc | null>(null);
   const titleRef = useRef('');
+  /** The server's copy this tab last synced with (what unsaved changes are relative to). */
+  const base = useRef<{ doc: ScreenplayDoc; title: string } | null>(null);
   const version = useRef(0);
   const dirty = useRef(false);
   const saving = useRef(false);
   const timer = useRef<number | null>(null);
-  const past = useRef<ScreenplayDoc[]>([]);
-  const future = useRef<ScreenplayDoc[]>([]);
+  const past = useRef<Step[]>([]);
+  const future = useRef<Step[]>([]);
   const lastGroup = useRef<{ key: string; at: number } | null>(null);
   const [, bump] = useState(0);
 
-  // Adopt the server copy on first load, and later only if another tab saved and we have nothing unsaved.
+  const show = (d: ScreenplayDoc, t: string) => {
+    docRef.current = d;
+    titleRef.current = t;
+    setDoc(d);
+    setTitleState(t);
+  };
+
+  /**
+   * Take a newer server copy. With nothing unsaved it simply replaces ours; otherwise
+   * everyone's changes are merged, keeping ours where we both changed the same thing.
+   */
+  const adopt = useCallback((s: Screenplay) => {
+    if (!docRef.current || !base.current) {
+      base.current = { doc: s.doc, title: s.title };
+      version.current = s.version;
+      show(s.doc, s.title);
+      return;
+    }
+    if (s.version <= version.current) return;
+    if (dirty.current) {
+      show(merge(base.current.doc, docRef.current, s.doc), mergeText(base.current.title, titleRef.current, s.title));
+    } else {
+      show(s.doc, s.title);
+    }
+    base.current = { doc: s.doc, title: s.title };
+    version.current = s.version;
+  }, []);
+
+  // A save in flight adopts its own result; anything newer is merged in afterwards.
   useEffect(() => {
     const s = q.data?.screenplay;
-    if (!s) return;
-    if (!docRef.current || (s.version > version.current && !dirty.current && !saving.current)) {
-      docRef.current = s.doc;
-      titleRef.current = s.title;
-      version.current = s.version;
-      setDoc(s.doc);
-      setTitleState(s.title);
-    }
-  }, [q.data]);
+    if (s && !saving.current) adopt(s);
+  }, [q.data, adopt]);
 
   const save = useCallback(async () => {
     if (saving.current || !dirty.current || !docRef.current) return;
     saving.current = true;
-    dirty.current = false;
     setSaveState('saving');
     try {
-      const r = await api.saveScreenplay(id, version.current, { title: titleRef.current, doc: docRef.current });
-      version.current = r.version;
+      for (let attempt = 0; ; attempt++) {
+        const sentDoc = docRef.current!;
+        const sentTitle = titleRef.current;
+        dirty.current = false;
+        try {
+          const r = await api.saveScreenplay(id, version.current, { title: sentTitle, doc: sentDoc });
+          version.current = r.version;
+          base.current = { doc: sentDoc, title: sentTitle };
+          break;
+        } catch (e) {
+          dirty.current = true;
+          // Someone else saved first: merge their changes into ours and try again.
+          const current = axios.isAxiosError(e) && e.response?.status === 409 ? (e.response.data as { current?: Screenplay }).current : undefined;
+          if (!current || attempt >= 5) throw e;
+          adopt(current);
+        }
+      }
       setSaveError(null);
       setSaveState(dirty.current ? 'unsaved' : 'saved');
       // Renders are re-planned on the server after a save.
       window.setTimeout(() => qc.invalidateQueries({ queryKey: ['screenplay', id] }), 1200);
     } catch (e) {
       dirty.current = true;
-      if (axios.isAxiosError(e) && e.response?.status === 409) {
-        setSaveState('conflict');
-      } else {
-        setSaveState('error');
-        setSaveError(axios.isAxiosError(e) ? (e.response?.data as { error?: string })?.error ?? e.message : String(e));
-      }
+      setSaveState('error');
+      setSaveError(axios.isAxiosError(e) ? (e.response?.data as { error?: string })?.error ?? e.message : String(e));
     } finally {
       saving.current = false;
     }
-    if (dirty.current && saveStateRef.current !== 'conflict') schedule();
-  }, [id, qc]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const saveStateRef = useRef<SaveState>('saved');
-  saveStateRef.current = saveState;
+    // Pick up anything that arrived while saving.
+    const latest = qc.getQueryData<Detail>(['screenplay', id])?.screenplay;
+    if (latest) adopt(latest);
+    if (dirty.current) schedule();
+  }, [id, qc, adopt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const schedule = useCallback(() => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void save(), SAVE_DELAY);
   }, [save]);
+
+  // Someone else saved: fetch it now rather than at the next poll.
+  const { refetch } = q;
+  useEffect(
+    () =>
+      wsManager.onMessage((m) => {
+        if (m.type === 'sp:changed' && m.id === id && Number(m.version) > version.current) void refetch();
+      }),
+    [id, refetch],
+  );
 
   /**
    * Change the document. Edits with the same `group` key within a second share
@@ -107,9 +159,12 @@ export function useScreenplay(id: number) {
       const now = Date.now();
       // Bookkeeping changes (placeholder profiles) aren't undo steps of their own.
       if (opts?.history !== false) {
-        if (!group || !lastGroup.current || lastGroup.current.key !== group || now - lastGroup.current.at > 1000) {
-          past.current.push(cur);
+        const last = past.current[past.current.length - 1];
+        if (!group || !last || !lastGroup.current || lastGroup.current.key !== group || now - lastGroup.current.at > 1000) {
+          past.current.push({ before: cur, after: next });
           if (past.current.length > HISTORY) past.current.shift();
+        } else {
+          last.after = next;
         }
         lastGroup.current = group ? { key: group, at: now } : null;
         future.current = [];
@@ -117,10 +172,8 @@ export function useScreenplay(id: number) {
       docRef.current = next;
       setDoc(next);
       dirty.current = true;
-      if (saveStateRef.current !== 'conflict') {
-        setSaveState('unsaved');
-        schedule();
-      }
+      setSaveState('unsaved');
+      schedule();
     },
     [schedule],
   );
@@ -134,17 +187,18 @@ export function useScreenplay(id: number) {
     schedule();
     bump((n) => n + 1);
   };
+  // Undo takes back only your own step, leaving what others changed since.
   const undo = useCallback(() => {
-    const prev = past.current.pop();
-    if (!prev || !docRef.current) return;
-    future.current.push(docRef.current);
-    restore(prev);
+    const step = past.current.pop();
+    if (!step || !docRef.current || readOnlyRef.current) return;
+    future.current.push(step);
+    restore(merge(step.after, step.before, docRef.current));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const redo = useCallback(() => {
-    const next = future.current.pop();
-    if (!next || !docRef.current) return;
-    past.current.push(docRef.current);
-    restore(next);
+    const step = future.current.pop();
+    if (!step || !docRef.current || readOnlyRef.current) return;
+    past.current.push(step);
+    restore(merge(step.before, step.after, docRef.current));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setTitle = useCallback(
@@ -157,31 +211,6 @@ export function useScreenplay(id: number) {
       schedule();
     },
     [schedule],
-  );
-
-  /** Resolve a conflict: keep this tab's version (overwrite) or load the saved one. */
-  const resolveConflict = useCallback(
-    async (keep: 'mine' | 'theirs') => {
-      const fresh = await api.getScreenplay(id);
-      if (keep === 'theirs') {
-        docRef.current = fresh.screenplay.doc;
-        titleRef.current = fresh.screenplay.title;
-        version.current = fresh.screenplay.version;
-        dirty.current = false;
-        past.current = [];
-        future.current = [];
-        setDoc(fresh.screenplay.doc);
-        setTitleState(fresh.screenplay.title);
-        setSaveState('saved');
-      } else {
-        version.current = fresh.screenplay.version;
-        setSaveState('unsaved');
-        dirty.current = true;
-        void save();
-      }
-      qc.setQueryData(['screenplay', id], fresh);
-    },
-    [id, qc, save],
   );
 
   // Save before leaving the page.
@@ -201,7 +230,6 @@ export function useScreenplay(id: number) {
   const flush = useCallback(async () => {
     for (let i = 0; i < 50; i++) {
       if (!dirty.current && !saving.current) return;
-      if (saveStateRef.current === 'conflict') throw new Error('Resolve the save conflict first');
       if (!saving.current) await save();
       else await new Promise((r) => window.setTimeout(r, 100));
     }
@@ -236,7 +264,6 @@ export function useScreenplay(id: number) {
     canRedo: future.current.length > 0,
     saveState,
     saveError,
-    resolveConflict,
     saveNow: save,
     flush,
   };

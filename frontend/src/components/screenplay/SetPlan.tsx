@@ -8,6 +8,7 @@ import type { Detail, PlanItem, ScreenplayDoc, SetPlan as Plan } from '../../api
 import { EmptyState, Field } from '../ui';
 import { cueName, defaultLens, newId, sceneNumbers } from './format';
 import { SpImage } from './media';
+import { commentable } from './access';
 
 interface Props {
   doc: ScreenplayDoc;
@@ -343,7 +344,7 @@ export function SetPlan({ doc, detail, update, sceneId, focusShot, onScene }: Pr
               )}
               {(sel.kind === 'light' || sel.kind === 'prop') && (
                 <Field label="Label">
-                  <input value={sel.label ?? ''} onChange={(e) => patchItem(sel.id, { label: e.target.value }, `plan:${sel.id}:label`)} placeholder={sel.kind === 'light' ? 'Key, window, lamp…' : 'Table, car, door…'} />
+                  <input {...commentable(`plan:${sel.id}:label`, 'Set plan · label')} value={sel.label ?? ''} onChange={(e) => patchItem(sel.id, { label: e.target.value }, `plan:${sel.id}:label`)} placeholder={sel.kind === 'light' ? 'Key, window, lamp…' : 'Table, car, door…'} />
                 </Field>
               )}
               {sel.kind === 'camera' && (

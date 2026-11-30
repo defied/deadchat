@@ -9,6 +9,7 @@ import type { Detail, ScreenplayDoc, ScreenplayMedia } from '../../api/screenpla
 import { Alert, EmptyState, errorMessage } from '../ui';
 import { sceneNumbers } from './format';
 import { SpImage } from './media';
+import { commentable } from './access';
 
 interface Props {
   screenplayId: number;
@@ -133,6 +134,7 @@ function RefCard({
           <p className="sp-ref-busy"><Loader2 size={12} className="spin" /> Describing the look…</p>
         ) : (
           <textarea
+            {...commentable(`ref:${m.id}:caption`, `References · ${m.label ?? 'photo'}`)}
             rows={3}
             value={caption}
             placeholder="Describe the look to borrow"

@@ -11,6 +11,8 @@ import multer from 'multer';
 import { saveMedia, saveMediaFile } from '../services/mediaStore';
 import { createHunt, getHunt, keepCandidate, listHunts } from '../services/screenplay/sounds/gatherer';
 import { summarizeShot } from '../services/screenplay/summarize';
+import { addComment, deleteComment, editComment, getComment, listComments, resolveComment } from '../services/screenplay/comments';
+import { notifyScreenplay } from '../ws/screenplayRooms';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { createMentorJob, getMentorJob, markApplied, openMentorJobs } from '../services/screenplay/mentorJobs';
@@ -410,7 +412,50 @@ router.put('/:id', owned, (req, res) =>
       doc: req.body?.doc ? cleanDoc(req.body.doc) : undefined,
     });
     scheduleReconcile(saved.id, 300);
+    notifyScreenplay(saved.id, { type: 'sp:changed', version: saved.version, by: req.user!.id });
     return { version: saved.version, updatedAt: saved.updatedAt };
+  }),
+);
+
+// Comments on highlighted text. Everyone it's shared with reads them; editors
+// and the owner write, reply and resolve; authors edit theirs; authors or the
+// owner delete.
+const commentsChanged = (id: number) => notifyScreenplay(id, { type: 'sp:comments' });
+
+router.get('/:id/comments', owned, (_req, res) => wrap(res, () => ({ comments: listComments(sp(res).id) })));
+
+router.post('/:id/comments', owned, (req, res) =>
+  wrap(res, () => {
+    const c = addComment(sp(res).id, req.user!.id, req.body ?? {});
+    commentsChanged(sp(res).id);
+    return { comment: c, comments: listComments(sp(res).id) };
+  }),
+);
+
+router.patch('/:id/comments/:cid', owned, (req, res) =>
+  wrap(res, () => {
+    const s = sp(res);
+    const c = getComment(s.id, Number(req.params.cid));
+    if (!c) throw Object.assign(new Error('That comment is gone'), { status: 404 });
+    if (typeof req.body?.body === 'string') {
+      if (c.userId !== req.user!.id) throw Object.assign(new Error('Only its author can edit a comment'), { status: 403 });
+      editComment(s.id, c.id, req.body.body);
+    }
+    if (typeof req.body?.resolved === 'boolean') resolveComment(s.id, c.id, req.user!.id, req.body.resolved);
+    commentsChanged(s.id);
+    return { comments: listComments(s.id) };
+  }),
+);
+
+router.delete('/:id/comments/:cid', owned, (req, res) =>
+  wrap(res, () => {
+    const s = sp(res);
+    const c = getComment(s.id, Number(req.params.cid));
+    if (!c) throw Object.assign(new Error('That comment is gone'), { status: 404 });
+    if (c.userId !== req.user!.id && res.locals.access !== 'owner') throw Object.assign(new Error('Only its author or the owner can delete a comment'), { status: 403 });
+    deleteComment(s.id, c.id);
+    commentsChanged(s.id);
+    return { comments: listComments(s.id) };
   }),
 );
 

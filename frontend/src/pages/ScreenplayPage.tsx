@@ -48,6 +48,7 @@ import { ScreenplayActionsContext } from '../components/screenplay/actions';
 import { useScreenplay } from '../components/screenplay/useScreenplay';
 import { ScreenplayShareDialog } from '../components/screenplay/ShareDialog';
 import { ReadOnlyContext } from '../components/screenplay/access';
+import { CollabProvider, CommentsButton, PresenceAvatars } from '../components/screenplay/collab';
 import { useAuth } from '../hooks/useAuth';
 import { ELEMENTS, download, pageStarts, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
 
@@ -127,18 +128,19 @@ export function ScreenplayPage() {
   };
 
   const saveLabel =
-    s.saveState === 'saving' ? 'Saving…' : s.saveState === 'unsaved' ? 'Unsaved' : s.saveState === 'error' ? 'Not saved' : s.saveState === 'conflict' ? 'Conflict' : 'Saved';
+    s.saveState === 'saving' ? 'Saving…' : s.saveState === 'unsaved' ? 'Unsaved' : s.saveState === 'error' ? 'Not saved' : 'Saved';
 
   return (
     <ScreenplayActionsContext.Provider value={actions}>
     <ReadOnlyContext.Provider value={s.readOnly}>
+    <CollabProvider screenplayId={id} tab={tab} canComment={!s.readOnly} onOpenTab={(t) => t !== tab && navigate(`/screenplays/${id}/${t}`)}>
     <BackgroundProvider screenplayId={id} doc={doc} update={s.update} flush={s.flush} onOpenScript={() => tab !== 'script' && navigate(`/screenplays/${id}/script`)}>
     <div className="page sp-page-shell">
       <div className="sp-header">
         <Link to="/screenplays" className="icon-btn" title="All screenplays">
           <ChevronLeft size={18} />
         </Link>
-        <input className="sp-title" value={s.title} onChange={(e) => s.setTitle(e.target.value)} readOnly={s.readOnly} aria-label="Title" />
+        <input className="sp-title" data-comment-key="title" data-comment-label="Title" value={s.title} onChange={(e) => s.setTitle(e.target.value)} readOnly={s.readOnly} aria-label="Title" />
         <span className={`sp-save ${s.saveState}`}>
           {s.saveState === 'saving' ? <Loader2 size={12} className="spin" /> : s.saveState === 'saved' ? <Check size={12} /> : s.saveState === 'unsaved' ? null : <AlertTriangle size={12} />} {saveLabel}
         </span>
@@ -195,6 +197,8 @@ export function ScreenplayPage() {
             </div>
           )}
         </div>
+        <PresenceAvatars />
+        <CommentsButton />
         {isOwner ? (
           <button className="btn btn-sm" onClick={() => setSharing(true)} title="Share with other members">
             <Share2 size={14} /> {shareCount ? `Shared · ${shareCount}` : 'Share'}
@@ -212,13 +216,6 @@ export function ScreenplayPage() {
         <input ref={importRef} type="file" accept=".fountain,.spmd,.txt,.fdx" hidden onChange={(e) => e.target.files?.[0] && importInto(e.target.files[0])} />
       </div>
 
-      {s.saveState === 'conflict' && (
-        <Alert>
-          This screenplay was changed in another tab or window.{' '}
-          <button className="btn btn-sm" onClick={() => void s.resolveConflict('theirs')}>Load the saved version</button>{' '}
-          <button className="btn btn-sm" onClick={() => void s.resolveConflict('mine')}>Keep this version</button>
-        </Alert>
-      )}
       {s.readOnly && (
         <div className="sp-readonly-note">
           {s.detail?.owner} shared this screenplay with you to view. You can read it and play everything; ask them for edit access to change it.
@@ -368,6 +365,7 @@ export function ScreenplayPage() {
       {sharing && s.detail && <ScreenplayShareDialog id={id} title={s.title} detail={s.detail} onChange={s.setDetail} onClose={() => setSharing(false)} />}
     </div>
     </BackgroundProvider>
+    </CollabProvider>
     </ReadOnlyContext.Provider>
     </ScreenplayActionsContext.Provider>
   );

@@ -10,6 +10,7 @@ import { Alert, EmptyState, Field, errorMessage } from '../ui';
 import { answersTo, cueName, newId, titleCase } from './format';
 import { VoiceSource } from './VoiceSource';
 import { SpImage } from './media';
+import { commentable } from './access';
 
 const KINDS: Array<{ value: CharacterKind; label: string }> = [
   { value: 'human', label: 'Human' },
@@ -199,7 +200,7 @@ function CharacterForm({
   return (
     <div className="sp-char-form">
       <div className="sp-char-top">
-        <input className="sp-char-name" value={c.name} onChange={(e) => set({ name: e.target.value }, 'name')} placeholder="Name as it appears in the script" aria-label="Name" />
+        <input {...commentable(`char:${c.id}:name`, `${c.name || 'Character'} · name`)} className="sp-char-name" value={c.name} onChange={(e) => set({ name: e.target.value }, 'name')} placeholder="Name as it appears in the script" aria-label="Name" />
         <button className="btn btn-danger btn-sm" onClick={onDelete}>
           <Trash2 size={14} /> Delete
         </button>
@@ -223,26 +224,26 @@ function CharacterForm({
         </Field>
         <Field label={nonHuman ? 'Species / type' : 'Role'}>
           {nonHuman ? (
-            <input value={c.species ?? ''} onChange={(e) => set({ species: e.target.value }, 'species')} placeholder="e.g. border collie, android, dragon" />
+            <input {...commentable(`char:${c.id}:species`, `${c.name || 'Character'} · species`)} value={c.species ?? ''} onChange={(e) => set({ species: e.target.value }, 'species')} placeholder="e.g. border collie, android, dragon" />
           ) : (
-            <input value={c.role ?? ''} onChange={(e) => set({ role: e.target.value }, 'role')} placeholder="e.g. protagonist" />
+            <input {...commentable(`char:${c.id}:role`, `${c.name || 'Character'} · role`)} value={c.role ?? ''} onChange={(e) => set({ role: e.target.value }, 'role')} placeholder="e.g. protagonist" />
           )}
         </Field>
         <Field label="Age">
-          <input value={c.age ?? ''} onChange={(e) => set({ age: e.target.value }, 'age')} placeholder="e.g. 40s, ancient" />
+          <input {...commentable(`char:${c.id}:age`, `${c.name || 'Character'} · age`)} value={c.age ?? ''} onChange={(e) => set({ age: e.target.value }, 'age')} placeholder="e.g. 40s, ancient" />
         </Field>
         <Field label="Gender">
-          <input value={c.gender ?? ''} onChange={(e) => set({ gender: e.target.value }, 'gender')} placeholder="optional" />
+          <input {...commentable(`char:${c.id}:gender`, `${c.name || 'Character'} · gender`)} value={c.gender ?? ''} onChange={(e) => set({ gender: e.target.value }, 'gender')} placeholder="optional" />
         </Field>
         {nonHuman && (
           <Field label="Role">
-            <input value={c.role ?? ''} onChange={(e) => set({ role: e.target.value }, 'role')} placeholder="e.g. sidekick" />
+            <input {...commentable(`char:${c.id}:role`, `${c.name || 'Character'} · role`)} value={c.role ?? ''} onChange={(e) => set({ role: e.target.value }, 'role')} placeholder="e.g. sidekick" />
           </Field>
         )}
       </div>
 
       <Field label="Appearance" hint="What the camera sees: body, face, hair or surface, build, distinguishing marks. Used in every shot this character is in.">
-        <textarea rows={4} value={c.appearance ?? ''} onChange={(e) => set({ appearance: e.target.value }, 'appearance')} />
+        <textarea {...commentable(`char:${c.id}:appearance`, `${c.name || 'Character'} · appearance`)} rows={4} value={c.appearance ?? ''} onChange={(e) => set({ appearance: e.target.value }, 'appearance')} />
       </Field>
       <div className="sp-refine">
         <input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Rough notes or changes, e.g. “scar over left eye, older, greyer”" />
@@ -326,24 +327,24 @@ function CharacterForm({
       )}
 
       <Field label="Wardrobe" hint="Default costume in shots. Describe a change in the action when it differs.">
-        <textarea rows={2} value={c.wardrobe ?? ''} onChange={(e) => set({ wardrobe: e.target.value }, 'wardrobe')} />
+        <textarea {...commentable(`char:${c.id}:wardrobe`, `${c.name || 'Character'} · wardrobe`)} rows={2} value={c.wardrobe ?? ''} onChange={(e) => set({ wardrobe: e.target.value }, 'wardrobe')} />
       </Field>
       <div className="sp-grid2">
         <Field label="Personality">
-          <textarea rows={3} value={c.personality ?? ''} onChange={(e) => set({ personality: e.target.value }, 'personality')} />
+          <textarea {...commentable(`char:${c.id}:personality`, `${c.name || 'Character'} · personality`)} rows={3} value={c.personality ?? ''} onChange={(e) => set({ personality: e.target.value }, 'personality')} />
         </Field>
         <Field label="Voice">
-          <textarea rows={3} value={c.voice ?? ''} onChange={(e) => set({ voice: e.target.value }, 'voice')} placeholder="Accent, rhythm, verbal tics" />
+          <textarea {...commentable(`char:${c.id}:voice`, `${c.name || 'Character'} · voice`)} rows={3} value={c.voice ?? ''} onChange={(e) => set({ voice: e.target.value }, 'voice')} placeholder="Accent, rhythm, verbal tics" />
         </Field>
       </div>
       <Field label="Speaking voice" hint="Used to speak this character's lines in the animatic.">
         <VoiceSource screenplayId={screenplayId} character={c} detail={detail} set={set} flush={flush} setDetail={setDetail} />
       </Field>
       <Field label="Backstory">
-        <textarea rows={4} value={c.backstory ?? ''} onChange={(e) => set({ backstory: e.target.value }, 'backstory')} />
+        <textarea {...commentable(`char:${c.id}:backstory`, `${c.name || 'Character'} · backstory`)} rows={4} value={c.backstory ?? ''} onChange={(e) => set({ backstory: e.target.value }, 'backstory')} />
       </Field>
       <Field label="Notes">
-        <textarea rows={2} value={c.notes ?? ''} onChange={(e) => set({ notes: e.target.value }, 'notes')} />
+        <textarea {...commentable(`char:${c.id}:notes`, `${c.name || 'Character'} · notes`)} rows={2} value={c.notes ?? ''} onChange={(e) => set({ notes: e.target.value }, 'notes')} />
       </Field>
 
       <h3 className="sp-h3">Reference photos</h3>
