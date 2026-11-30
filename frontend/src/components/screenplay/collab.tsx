@@ -14,6 +14,7 @@ import type { ScreenplayComment } from '../../api/screenplays';
 import wsManager from '../../api/ws';
 import { useAuth } from '../../hooks/useAuth';
 import { errorMessage } from '../ui';
+import { Highlighter, locate } from './highlights';
 
 export interface Person {
   clientId: string;
@@ -88,6 +89,8 @@ export function CollabProvider({
   const [panelOpen, setPanelOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [float, setFloat] = useState<{ x: number; y: number; draft: Omit<Draft, 'tab'> } | null>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const hl = useRef<Highlighter | null>(null);
   const tabRef = useRef(tab);
   tabRef.current = tab;
   const comments = useQuery({ queryKey: ['sp-comments', screenplayId], queryFn: () => api.listComments(screenplayId), refetchInterval: 30_000 });
@@ -160,6 +163,41 @@ export function CollabProvider({
     };
   }, [screenplayId, clientId, canComment]);
 
+  // Highlight what each open comment (and the one being written) covers.
+  const threads = useMemo(() => (comments.data ?? []).filter((c) => !c.parentId && !c.resolvedAt), [comments.data]);
+  useEffect(() => {
+    const h = new Highlighter();
+    hl.current = h;
+    const onClick = (e: MouseEvent) => {
+      const t = textBox(e.target as Element);
+      if (!t || t.selectionStart !== t.selectionEnd) return;
+      const ids = h.threadsAt(t, t.selectionStart ?? 0).filter((id) => id > 0);
+      if (!ids.length) return;
+      setActive(ids[0]);
+      setPanelOpen(true);
+    };
+    document.addEventListener('input', h.schedule, true);
+    document.addEventListener('scroll', h.schedule, true);
+    document.addEventListener('click', onClick);
+    window.addEventListener('resize', h.schedule);
+    // Layout also moves when other things re-render (cards open, text wraps).
+    const tick = window.setInterval(h.schedule, 400);
+    return () => {
+      document.removeEventListener('input', h.schedule, true);
+      document.removeEventListener('scroll', h.schedule, true);
+      document.removeEventListener('click', onClick);
+      window.removeEventListener('resize', h.schedule);
+      window.clearInterval(tick);
+      h.destroy();
+      hl.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    const anchors = threads.map((c) => ({ id: c.id, field: c.field, quote: c.quote, start: c.start }));
+    if (draft) anchors.push({ id: -1, field: draft.field, quote: draft.quote, start: draft.start });
+    hl.current?.setAnchors(anchors, active);
+  }, [threads, draft, active, tab]);
+
   const startComment = useCallback(
     (d: Omit<Draft, 'tab'>) => {
       if (!canComment) return;
@@ -174,8 +212,6 @@ export function CollabProvider({
   const list = useMemo(() => comments.data ?? [], [comments.data]);
   const css = useMemo(() => {
     const rules: string[] = [];
-    const open = new Set(list.filter((c) => !c.parentId && !c.resolvedAt).map((c) => c.field));
-    for (const f of open) rules.push(`[data-comment-key="${esc(f)}"]{box-shadow:inset 3px 0 0 var(--sp-comment, #eab308)!important}`);
     for (const p of people) {
       if (!p.field || p.tab !== tab) continue;
       const c = colorFor(p.userId);
@@ -211,10 +247,13 @@ export function CollabProvider({
           canComment={canComment}
           draft={draft}
           clearDraft={() => setDraft(null)}
+          active={active}
+          setActive={setActive}
           onOpenTab={onOpenTab}
           onClose={() => {
             setPanelOpen(false);
             setDraft(null);
+            setActive(null);
           }}
         />
       )}
@@ -263,13 +302,8 @@ function reveal(field: string, quote: string, start: number | null): boolean {
   if (!t) return false;
   t.scrollIntoView({ behavior: 'smooth', block: 'center' });
   t.focus({ preventScroll: true });
-  if (quote) {
-    let best = -1;
-    for (let i = t.value.indexOf(quote); i >= 0; i = t.value.indexOf(quote, i + 1)) {
-      if (best < 0 || Math.abs(i - (start ?? 0)) < Math.abs(best - (start ?? 0))) best = i;
-    }
-    if (best >= 0) t.setSelectionRange(best, best + quote.length);
-  }
+  const at = locate(t.value, quote, start);
+  if (at >= 0) t.setSelectionRange(at, at + quote.length);
   return true;
 }
 
@@ -288,6 +322,8 @@ function CommentsPanel({
   canComment,
   draft,
   clearDraft,
+  active,
+  setActive,
   onOpenTab,
   onClose,
 }: {
@@ -297,10 +333,19 @@ function CommentsPanel({
   canComment: boolean;
   draft: Draft | null;
   clearDraft: () => void;
+  active: number | null;
+  setActive: (id: number | null) => void;
   onOpenTab: (tab: string) => void;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
+  // Show the thread whose highlight was clicked.
+  useEffect(() => {
+    if (active == null) return;
+    const hit = comments.find((c) => c.id === active);
+    if (hit && hit.tab !== tab) setScope('all');
+    window.setTimeout(() => document.querySelector(`[data-thread-id="${active}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
   const { user } = useAuth();
   const me = Number(user?.id);
   const [scope, setScope] = useState<'tab' | 'all'>('tab');
@@ -400,7 +445,11 @@ function CommentsPanel({
             busy={busy}
             missing={missing === c.id}
             showTab={scope === 'all'}
-            onOpen={() => open(c)}
+            active={active === c.id}
+            onOpen={() => {
+              setActive(c.id);
+              open(c);
+            }}
             run={run}
             screenplayId={screenplayId}
           />
@@ -424,6 +473,7 @@ function Thread({
   busy,
   missing,
   showTab,
+  active,
   onOpen,
   run,
   screenplayId,
@@ -436,6 +486,7 @@ function Thread({
   busy: boolean;
   missing: boolean;
   showTab: boolean;
+  active: boolean;
   onOpen: () => void;
   run: (fn: () => Promise<ScreenplayComment[]>) => Promise<boolean>;
   screenplayId: number;
@@ -477,7 +528,7 @@ function Thread({
   );
 
   return (
-    <div className={`sp-thread${c.resolvedAt ? ' resolved' : ''}`}>
+    <div className={`sp-thread${c.resolvedAt ? ' resolved' : ''}${active ? ' active' : ''}`} data-thread-id={c.id}>
       <button className="sp-thread-where" onClick={onOpen} title="Show it">
         {showTab && <span className="sp-thread-tab">{TAB_LABEL[c.tab] ?? c.tab}</span>}
         {c.label || 'Text'}
