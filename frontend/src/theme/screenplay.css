@@ -643,3 +643,12 @@ kbd {
 .sp-resolved-by { display: inline-flex; align-items: center; gap: 4px; }
 .sp-comments-resolved { align-self: center; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--color-accent); font-size: 12px; cursor: pointer; }
+
+/* Comment highlights: a see-through copy of the text box with the commented characters marked. */
+.sp-hl-layer { position: absolute; z-index: 1; margin: 0; overflow: hidden; pointer-events: none; background: transparent; color: transparent; }
+.sp-hl-layer mark { color: transparent; background: rgba(234, 179, 8, 0.32); border-radius: 2px; box-shadow: 0 1px 0 rgba(234, 179, 8, 0.9); }
+.sp-hl-layer mark.many { background: rgba(234, 179, 8, 0.5); }
+.sp-hl-layer mark.active { background: rgba(234, 179, 8, 0.62); }
+.sp-hl-layer mark.draft { background: rgba(139, 92, 246, 0.35); box-shadow: 0 1px 0 rgba(139, 92, 246, 0.9); }
+[data-comment-lost] { box-shadow: inset 3px 0 0 var(--sp-comment, #eab308) !important; }
+.sp-thread.active { border-color: #eab308; box-shadow: 0 0 0 1px #eab308; }
