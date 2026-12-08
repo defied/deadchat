@@ -166,33 +166,24 @@ export function ScreenplayPage() {
                   </button>
                 </>
               )}
-              <hr />
-              {isOwner ? (
-                <button
-                  className="danger"
-                  onClick={async () => {
-                    if (!window.confirm(`Delete “${s.title}” and everything generated for it?`)) return;
-                    await api.deleteScreenplay(id);
-                    navigate('/screenplays');
-                  }}
-                >
-                  <Trash2 size={13} /> Delete screenplay
-                </button>
-              ) : (
-                <button
-                  className="danger"
-                  onClick={async () => {
-                    if (!user || !window.confirm(`Leave “${s.title}”? It won’t be in your list any more until ${s.detail?.owner || 'the owner'} shares it again.`)) return;
-                    try {
-                      await api.unshareScreenplay(id, Number(user.id));
-                      navigate('/screenplays');
-                    } catch (e) {
-                      setError(errorMessage(e));
-                    }
-                  }}
-                >
-                  <LogOut size={13} /> Leave screenplay
-                </button>
+              {!isOwner && (
+                <>
+                  <hr />
+                  <button
+                    className="danger"
+                    onClick={async () => {
+                      if (!user || !window.confirm(`Leave “${s.title}”? It won’t be in your list any more until ${s.detail?.owner || 'the owner'} shares it again.`)) return;
+                      try {
+                        await api.unshareScreenplay(id, Number(user.id));
+                        navigate('/screenplays');
+                      } catch (e) {
+                        setError(errorMessage(e));
+                      }
+                    }}
+                  >
+                    <LogOut size={13} /> Leave screenplay
+                    </button>
+                </>
               )}
             </div>
           )}
