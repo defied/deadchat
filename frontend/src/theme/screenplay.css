@@ -652,3 +652,10 @@ kbd {
 .sp-hl-layer mark.draft { background: rgba(139, 92, 246, 0.35); box-shadow: 0 1px 0 rgba(139, 92, 246, 0.9); }
 [data-comment-lost] { box-shadow: inset 3px 0 0 var(--sp-comment, #eab308) !important; }
 .sp-thread.active { border-color: #eab308; box-shadow: 0 0 0 1px #eab308; }
+
+/* Settings: delete the whole screenplay */
+.sp-danger-zone { margin-top: 24px; padding: 14px 16px; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: var(--radius); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.sp-danger-zone > div { flex: 1; min-width: 240px; }
+.sp-danger-zone strong { color: #ef4444; }
+.sp-danger-zone p { margin: 4px 0 0; }
+.sp-danger-zone .alert { flex-basis: 100%; }

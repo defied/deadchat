@@ -360,7 +360,22 @@ export function ScreenplayPage() {
       )}
       {tab === 'references' && <ReferencesTab screenplayId={id} doc={doc} detail={s.detail} flush={s.flush} setDetail={s.setDetail} />}
 
-      {settingsOpen && <SettingsModal doc={doc} title={s.title} update={s.update} onClose={() => setSettingsOpen(false)} />}
+      {settingsOpen && (
+        <SettingsModal
+          doc={doc}
+          title={s.title}
+          update={s.update}
+          onDelete={
+            isOwner
+              ? async () => {
+                  await api.deleteScreenplay(id);
+                  navigate('/screenplays');
+                }
+              : undefined
+          }
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
       {sharing && s.detail && <ScreenplayShareDialog id={id} title={s.title} detail={s.detail} onChange={s.setDetail} onClose={() => setSharing(false)} />}
     </div>
@@ -371,7 +386,22 @@ export function ScreenplayPage() {
   );
 }
 
-function SettingsModal({ doc, title, update, onClose }: { doc: ScreenplayDoc; title: string; update: (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string) => void; onClose: () => void }) {
+function SettingsModal({
+  doc,
+  title,
+  update,
+  onDelete,
+  onClose,
+}: {
+  doc: ScreenplayDoc;
+  title: string;
+  update: (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string) => void;
+  /** Only the owner (or an admin) gets this. */
+  onDelete?: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const cat = useQuery({ queryKey: ['media-catalog'], queryFn: getCatalog, staleTime: 60_000 });
   const images = (cat.data?.models ?? []).filter((m) => m.kind === 'image');
   const set = (p: Partial<ScreenplayDoc['settings']>, field: string) => update((d) => ({ ...d, settings: { ...d.settings, ...p } }), `settings:${field}`);
@@ -424,6 +454,32 @@ function SettingsModal({ doc, title, update, onClose }: { doc: ScreenplayDoc; ti
         <Field label="Draft date"><input value={tp.draftDate ?? ''} onChange={(e) => setTp({ draftDate: e.target.value }, 'draft')} /></Field>
         <Field label="Contact"><textarea rows={2} value={tp.contact ?? ''} onChange={(e) => setTp({ contact: e.target.value }, 'contact')} /></Field>
       </div>
+      {onDelete && (
+        <div className="sp-danger-zone">
+          <div>
+            <strong>Delete this screenplay</strong>
+            <p className="field-hint">Removes the script, shots, characters, props, pitch, comments and everything generated for it, for everyone it’s shared with. This can’t be undone.</p>
+          </div>
+          <button
+            className="btn btn-danger"
+            disabled={deleting}
+            onClick={async () => {
+              if (!window.confirm(`Delete “${title}” and everything in it? This can’t be undone.`)) return;
+              setDeleting(true);
+              setDeleteError(null);
+              try {
+                await onDelete();
+              } catch (e) {
+                setDeleteError(errorMessage(e));
+                setDeleting(false);
+              }
+            }}
+          >
+            <Trash2 size={14} /> {deleting ? 'Deleting…' : 'Delete screenplay'}
+          </button>
+          {deleteError && <Alert>{deleteError}</Alert>}
+        </div>
+      )}
     </Modal>
   );
 }
