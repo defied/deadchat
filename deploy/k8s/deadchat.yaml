@@ -48,9 +48,15 @@ data:
   # IP because pods cannot resolve mDNS (.local) names.
   OLLAMA_BACKENDS: "gpu-box=http://192.168.0.106:11434,mac=http://192.168.0.29:11434"
   # OpenAI-compatible servers next to Ollama, for models Ollama runs badly. LM Studio on the GPU box
-  # serves Andy-4.2 (Mindcraft-CE; its makers recommend LM Studio). Only the OpenAI-compatible API
-  # (/v1/models, /v1/chat/completions, /v1/completions) uses them.
+  # serves Andy-4.2 (Mindcraft-CE; its makers recommend LM Studio). The public /v1 API and the chat
+  # page send requests for its models there.
   OPENAI_BACKENDS: "lmstudio=http://192.168.0.106:1234/v1"
+  # LM Studio and Ollama share the 4090. DeadChat keeps these LM Studio models loaded with this
+  # context (Admin -> Models num_ctx overrides it) and, when a load fails for lack of memory, unloads
+  # Ollama models on the GPU box, largest first, except the ones listed in LMSTUDIO_KEEP_OLLAMA.
+  # 16384 matches what Pip and Hazel send; qwen3:14b is their talk + code model.
+  LMSTUDIO_PIN: "andy-4.2=16384"
+  LMSTUDIO_KEEP_OLLAMA: "qwen3:14b"
   OLLAMA_MODEL: "qwen3.8:27b"
   CHAT_NUM_CTX: "32768"
   MAX_FILE_SIZE: "10485760"

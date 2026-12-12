@@ -90,7 +90,9 @@ Set `OLLAMA_BACKENDS` to list several Ollama servers, e.g.
 | Variable | Default | Meaning |
 |---|---|---|
 | `OLLAMA_BACKENDS` | empty (`OLLAMA_URL` only) | `id=url` pairs, comma-separated; first is primary |
-| `OPENAI_BACKENDS` | empty | OpenAI-compatible servers (e.g. LM Studio), `id=url` pairs (`/v1` added if no path). The public `/v1/models`, `/v1/chat/completions` and `/v1/completions` send requests for a model one of them serves there (`X-DeadChat-Backend` names it); other requests go to Ollama as before. For models Ollama runs badly, such as Andy-4.2. |
+| `OPENAI_BACKENDS` | empty | OpenAI-compatible servers (e.g. LM Studio), `id=url` pairs (`/v1` added if no path). Requests for a model one of them serves go there: the public `/v1/models`, `/v1/chat/completions` and `/v1/completions` (`X-DeadChat-Backend` names it) and chats in the chat page (without tools/agent mode). Its models appear in the chat model picker. Other requests go to Ollama as before. For models Ollama runs badly, such as Andy-4.2. |
+| `LMSTUDIO_PIN` | empty | LM Studio models DeadChat keeps loaded, `model=context` pairs (`andy-4.2=16384`), checked every `LMSTUDIO_PIN_INTERVAL_MS` (60000). LM Studio sets a model's context window when it loads it, so DeadChat loads every LM Studio model it sends a request to with the context it would give it on Ollama: Admin → Models `num_ctx`, else the pin's value, else `CHAT_NUM_CTX`. A model loaded with a smaller window is reloaded. |
+| `LMSTUDIO_KEEP_OLLAMA` | empty | When LM Studio can't load a model (usually a full GPU), DeadChat unloads Ollama models on the same host, largest first, and retries; the Ollama models listed here (`a,b`) are never unloaded. Unloading only frees memory. |
 | `OLLAMA_HEALTH_INTERVAL_MS` | `10000` | How often each backend is probed (`/api/tags`) |
 | `OLLAMA_HEALTH_TIMEOUT_MS` | `3000` | Probe timeout |
 | `OLLAMA_FAIL_THRESHOLD` | `2` | Failed probes in a row before a backend is offline |

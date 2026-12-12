@@ -1,3 +1,5 @@
+import { listOpenAiBackends } from '../services/openaiBackends';
+import { lmStudioStatus } from '../services/lmstudio';
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware/auth';
 import { adminOnly } from '../middleware/adminOnly';
@@ -34,7 +36,7 @@ router.use((req: Request, res: Response, next) => {
 
 // GET /api/ollama/backends — every backend with URL, health and default model (admin only)
 router.get('/backends', authenticate, adminOnly, (_req: Request, res: Response): void => {
-  res.json({ backends: listBackends() });
+  res.json({ backends: listBackends(), openaiBackends: listOpenAiBackends(), lmstudio: lmStudioStatus() });
 });
 
 // PUT /api/ollama/backends/:id/default-model — Body: { model: string | null } (admin only)

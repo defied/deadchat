@@ -5,6 +5,8 @@ import db from '../db/connection';
 import { config } from '../config';
 import { getOllamaUrl } from './appSettings';
 import { getEnabledModels } from './modelSettings';
+import { lmStudioChatModels } from './lmstudio';
+import { routeOpenAiModel } from './openaiBackends';
 
 export interface ChatModelInfo {
   name: string;
@@ -107,6 +109,24 @@ export async function listChatModels(
     }),
   );
 
+  // Models on LM Studio (OpenAI-compatible backends) can be picked from any Ollama backend's list:
+  // chats with them go to LM Studio (ws/chatHandler).
+  const names = new Set(infos.map((i) => i.name));
+  for (const m of lmStudioChatModels()) {
+    if (names.has(m.name)) continue;
+    if (enabled.length > 0 && !enabled.includes(m.name) && m.name !== defaultModel) continue;
+    names.add(m.name);
+    infos.push({
+      name: m.name,
+      parameterSize: m.parameterSize,
+      family: `LM Studio (${m.backend})`,
+      sizeBytes: m.sizeBytes,
+      modifiedAt: null,
+      capabilities: m.capabilities,
+      contextLength: m.contextLength,
+    });
+  }
+
   const models = infos
     .filter((m) => m.capabilities.length === 0 || m.capabilities.includes('completion'))
     .sort((a, b) => {
@@ -138,6 +158,7 @@ export async function getModelCapabilities(model: string): Promise<string[]> {
  * checked, so it is accepted.
  */
 export async function isAllowedChatModel(model: string): Promise<boolean> {
+  if (routeOpenAiModel(model)) return true;
   const { models, reachable } = await listChatModels();
   return !reachable || models.some((m) => m.name === model);
 }

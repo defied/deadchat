@@ -1,3 +1,4 @@
+import { ensureLoaded } from '../services/lmstudio';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticateApiToken } from '../middleware/apiToken';
 import { adminOnly } from '../middleware/adminOnly';
@@ -277,6 +278,8 @@ function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions') {
     const route = routeOpenAiModel(typeof req.body?.model === 'string' ? req.body.model : null);
     if (!route) { next(); return; }
     const started = Date.now();
+    // Same context window as on Ollama: LM Studio sets it at load time, not per request.
+    try { await ensureLoaded(route.id, route.baseUrl, route.model); } catch { /* request still goes through */ }
     let promptTokens = 0;
     let evalTokens = 0;
     try {

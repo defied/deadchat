@@ -7,6 +7,10 @@ import { recordRequest } from '../services/liveStats';
 import { getChatOptions } from '../services/modelSettings';
 import { getModelCapabilities } from '../services/chatModels';
 import { resolveChatBackend, runWithBackendUrl } from '../services/ollamaBackends';
+import { routeOpenAiModel } from '../services/openaiBackends';
+import { ensureLoaded, lmStudioModelInfo } from '../services/lmstudio';
+import { openAiChatStream } from '../services/openaiChat';
+import type { ChatStreamChunk } from '../services/ollama';
 import {
   normalizeAttachments,
   parseStoredAttachments,
@@ -103,6 +107,30 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
     const title = maybeSetTitle(session, content, attachments.map((a) => a.filename));
     db.prepare("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?").run(sessionId);
 
+    // A model served by an OpenAI-compatible backend (LM Studio) runs there, loaded with the
+    // same context window it would get on Ollama. Tools/agent mode need Ollama's API, so such a
+    // chat replies without tools.
+    const lm = session.model ? routeOpenAiModel(session.model) : null;
+    if (lm) {
+      send(ws, {
+        type: 'start',
+        sessionId,
+        userMessageId: Number(userMsg.lastInsertRowid),
+        model: lm.model,
+        title,
+        backend: lm.id,
+      });
+      const history = db.prepare(
+        'SELECT role, content, attachments FROM messages WHERE session_id = ? ORDER BY id ASC'
+      ).all(sessionId) as HistoryRow[];
+      const state = await ensureLoaded(lm.id, lm.baseUrl, lm.model);
+      if (state === 'failed') console.warn(`[chat] session ${sessionId}: ${lm.id} could not load ${lm.model} at full context`);
+      const vision = !!lmStudioModelInfo(lm.id, lm.model)?.capabilities?.vision;
+      await runStreaming(ws, user, session, lm.model, history, vision, controller.signal,
+        (msgs, opts) => openAiChatStream(lm.baseUrl, lm.model, msgs, opts));
+      return;
+    }
+
     // Pick the backend (falling back to another one if the chat's is down) and
     // the model to run there. Everything below talks to that backend.
     const target = resolveChatBackend(session.backend, session.model);
@@ -150,6 +178,10 @@ async function runStreaming(
   history: HistoryRow[],
   vision: boolean,
   signal: AbortSignal,
+  stream: (
+    messages: OllamaMessage[],
+    opts: { options?: Record<string, unknown>; signal?: AbortSignal },
+  ) => AsyncGenerator<ChatStreamChunk> = (messages, opts) => chatStream(messages, model, opts),
 ): Promise<void> {
   const sessionId = session.id;
   const ollamaMessages: OllamaMessage[] = [];
@@ -177,7 +209,7 @@ async function runStreaming(
   let cancelled = false;
 
   try {
-    for await (const chunk of chatStream(ollamaMessages, model, { options: getChatOptions(model), signal })) {
+    for await (const chunk of stream(ollamaMessages, { options: getChatOptions(model), signal })) {
       if (!firstTokenAt && (chunk.content || chunk.thinking)) firstTokenAt = Date.now();
       if (chunk.thinking) {
         thinking += chunk.thinking;
@@ -215,7 +247,7 @@ async function runStreaming(
         evalTokens,
         error: err.message,
       });
-      throw new Error(`Ollama error: ${err.message}`);
+      throw new Error(`Model error: ${err.message}`);
     }
   }
 

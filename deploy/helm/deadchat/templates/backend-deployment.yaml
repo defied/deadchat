@@ -62,6 +62,16 @@ spec:
                 configMapKeyRef:
                   name: {{ include "deadchat.fullname" . }}-config
                   key: OPENAI_BACKENDS
+            - name: LMSTUDIO_PIN
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "deadchat.fullname" . }}-config
+                  key: LMSTUDIO_PIN
+            - name: LMSTUDIO_KEEP_OLLAMA
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "deadchat.fullname" . }}-config
+                  key: LMSTUDIO_KEEP_OLLAMA
             - name: DB_PATH
               value: /data/deadchat.db
             - name: UPLOAD_DIR

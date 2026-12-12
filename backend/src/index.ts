@@ -5,6 +5,7 @@ import { runMigrations } from './db/migrate';
 import { getCachedOllamaUrlOverride } from './services/appSettings';
 import { listBackends, startBackendMonitor } from './services/ollamaBackends';
 import { listOpenAiBackends, startOpenAiBackendHealth } from './services/openaiBackends';
+import { startLmStudioPins } from './services/lmstudio';
 import { createWebSocketServer } from './ws/index';
 import { countMissingMediaFiles } from './services/mediaStore';
 import { startWorker } from './services/worker';
@@ -34,6 +35,7 @@ server.listen(config.port, () => {
   startBackendMonitor(getCachedOllamaUrlOverride);
   console.log(`[startup] Ollama backends: ${listBackends().map((b) => `${b.id}=${b.url}`).join(', ')}`);
   startOpenAiBackendHealth();
+  startLmStudioPins();
   const oa = listOpenAiBackends();
   if (oa.length) console.log(`[startup] OpenAI-compatible backends (e.g. LM Studio): ${oa.map((b) => `${b.id}=${b.url}`).join(', ')}`);
   console.log(`[startup] Default model: ${config.ollamaModel}`);
