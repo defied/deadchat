@@ -4,6 +4,7 @@ import { config } from './config';
 import { runMigrations } from './db/migrate';
 import { getCachedOllamaUrlOverride } from './services/appSettings';
 import { listBackends, startBackendMonitor } from './services/ollamaBackends';
+import { listOpenAiBackends, startOpenAiBackendHealth } from './services/openaiBackends';
 import { createWebSocketServer } from './ws/index';
 import { countMissingMediaFiles } from './services/mediaStore';
 import { startWorker } from './services/worker';
@@ -32,6 +33,9 @@ server.listen(config.port, () => {
   console.log(`[startup] Deadchat backend running on port ${config.port}`);
   startBackendMonitor(getCachedOllamaUrlOverride);
   console.log(`[startup] Ollama backends: ${listBackends().map((b) => `${b.id}=${b.url}`).join(', ')}`);
+  startOpenAiBackendHealth();
+  const oa = listOpenAiBackends();
+  if (oa.length) console.log(`[startup] OpenAI-compatible backends (e.g. LM Studio): ${oa.map((b) => `${b.id}=${b.url}`).join(', ')}`);
   console.log(`[startup] Default model: ${config.ollamaModel}`);
   console.log(`[startup] ComfyUI endpoint: ${config.comfyuiUrl}`);
   console.log(`[startup] Media dir: ${config.mediaDir}`);

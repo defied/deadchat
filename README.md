@@ -90,6 +90,7 @@ Set `OLLAMA_BACKENDS` to list several Ollama servers, e.g.
 | Variable | Default | Meaning |
 |---|---|---|
 | `OLLAMA_BACKENDS` | empty (`OLLAMA_URL` only) | `id=url` pairs, comma-separated; first is primary |
+| `OPENAI_BACKENDS` | empty | OpenAI-compatible servers (e.g. LM Studio), `id=url` pairs (`/v1` added if no path). The public `/v1/models`, `/v1/chat/completions` and `/v1/completions` send requests for a model one of them serves there (`X-DeadChat-Backend` names it); other requests go to Ollama as before. For models Ollama runs badly, such as Andy-4.2. |
 | `OLLAMA_HEALTH_INTERVAL_MS` | `10000` | How often each backend is probed (`/api/tags`) |
 | `OLLAMA_HEALTH_TIMEOUT_MS` | `3000` | Probe timeout |
 | `OLLAMA_FAIL_THRESHOLD` | `2` | Failed probes in a row before a backend is offline |

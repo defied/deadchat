@@ -12,6 +12,7 @@ import {
 import { logUsage } from '../services/usage';
 import { listBackends, requestHasImages, routeApiRequest, runWithBackendUrl } from '../services/ollamaBackends';
 import { getModelCapabilities } from '../services/chatModels';
+import { openAiBackendModels, routeOpenAiModel } from '../services/openaiBackends';
 
 const router = Router();
 const auth = authenticateApiToken;
@@ -264,6 +265,64 @@ router.post('/api/embed', auth, byModel, (req, res) => {
   proxyJson('/api/embed', 'POST', req.body, res);
 });
 
+// ========== OpenAI-compatible upstreams (LM Studio etc.) ==========
+
+/**
+ * A request for a model that an OpenAI-compatible backend (OPENAI_BACKENDS, e.g. LM Studio)
+ * serves goes there, unchanged except for the backend's own model id. Anything else continues to
+ * the Ollama routing (byModelWithFallback).
+ */
+function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions') {
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const route = routeOpenAiModel(typeof req.body?.model === 'string' ? req.body.model : null);
+    if (!route) { next(); return; }
+    const started = Date.now();
+    let promptTokens = 0;
+    let evalTokens = 0;
+    try {
+      const upstream = await fetch(`${route.baseUrl}${upstreamPath}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...req.body, model: route.model }),
+      });
+      res.status(upstream.status);
+      res.setHeader('X-DeadChat-Backend', route.id);
+      if (route.model !== req.body.model) res.setHeader('X-DeadChat-Model', route.model);
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
+      res.setHeader('Cache-Control', 'no-cache');
+      if (!upstream.body) { res.send(await upstream.text()); return; }
+      const reader = upstream.body.getReader();
+      const decoder = new TextDecoder();
+      let tail = '';
+      let clientClosed = false;
+      req.on('close', () => { clientClosed = true; reader.cancel().catch(() => undefined); });
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || clientClosed) break;
+        const chunk = decoder.decode(value, { stream: true });
+        res.write(chunk);
+        tail = (tail + chunk).slice(-4000);  // usage is in the last JSON object / SSE event
+      }
+      res.end();
+      const m = tail.match(/"prompt_tokens"\s*:\s*(\d+)[\s\S]*?"completion_tokens"\s*:\s*(\d+)/);
+      if (m) { promptTokens = Number(m[1]); evalTokens = Number(m[2]); }
+    } catch (err) {
+      if (!res.headersSent) {
+        const msg = err instanceof Error ? err.message : String(err);
+        res.status(502).json({ error: `Upstream ${route.id} unreachable: ${msg}` });
+      } else {
+        res.end();
+      }
+    } finally {
+      try {
+        logUsage(req.user!.id, null, `public:/v1${upstreamPath}`, route.model, promptTokens, evalTokens, Date.now() - started);
+      } catch {
+        // never fail a request on logging failure
+      }
+    }
+  };
+}
+
 // ========== OpenAI-compatible (passthrough to Ollama's /v1/*) ==========
 
 router.get('/v1/models', auth, async (_req, res) => {
@@ -280,20 +339,29 @@ router.get('/v1/models', auth, async (_req, res) => {
         );
       }
     }
+    // models served by OpenAI-compatible backends (LM Studio), not filtered by the Ollama enable-list
+    if (typeof data === 'object' && data !== null && Array.isArray((data as { data?: unknown[] }).data)) {
+      const list = (data as { data: Array<{ id?: string }> }).data;
+      const have = new Set(list.map((m) => m.id));
+      for (const m of openAiBackendModels()) if (!have.has(m.id)) list.push(m);
+    }
     res.status(resp.status).json(data);
   } catch (err) {
+    // Ollama down: still list what the OpenAI-compatible backends serve
+    const extra = openAiBackendModels();
+    if (extra.length) { res.json({ object: 'list', data: extra }); return; }
     const msg = err instanceof Error ? err.message : String(err);
     res.status(502).json({ error: `Upstream Ollama unreachable: ${msg}` });
   }
 });
 
-router.post('/v1/chat/completions', auth, byModelWithFallback, (req, res) => {
+router.post('/v1/chat/completions', auth, toOpenAiBackend('/chat/completions'), byModelWithFallback, (req, res) => {
   const serverOptions = req.body?.model ? getOptionsForModel(req.body.model) : {};
   const body = { ...serverOptions, ...req.body };
   proxyStream('/v1/chat/completions', body, req, res);
 });
 
-router.post('/v1/completions', auth, byModelWithFallback, (req, res) => {
+router.post('/v1/completions', auth, toOpenAiBackend('/completions'), byModelWithFallback, (req, res) => {
   const serverOptions = req.body?.model ? getOptionsForModel(req.body.model) : {};
   const body = { ...serverOptions, ...req.body };
   proxyStream('/v1/completions', body, req, res);

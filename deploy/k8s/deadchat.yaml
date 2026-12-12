@@ -47,6 +47,10 @@ data:
   # backend is offline is answered by another online one. The Mac is listed by
   # IP because pods cannot resolve mDNS (.local) names.
   OLLAMA_BACKENDS: "gpu-box=http://192.168.0.106:11434,mac=http://192.168.0.29:11434"
+  # OpenAI-compatible servers next to Ollama, for models Ollama runs badly. LM Studio on the GPU box
+  # serves Andy-4.2 (Mindcraft-CE; its makers recommend LM Studio). Only the OpenAI-compatible API
+  # (/v1/models, /v1/chat/completions, /v1/completions) uses them.
+  OPENAI_BACKENDS: "lmstudio=http://192.168.0.106:1234/v1"
   OLLAMA_MODEL: "qwen3.8:27b"
   CHAT_NUM_CTX: "32768"
   MAX_FILE_SIZE: "10485760"
