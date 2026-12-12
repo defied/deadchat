@@ -34,6 +34,9 @@ const loadTimeoutMs = Math.max(30_000, parseInt(process.env.LMSTUDIO_LOAD_TIMEOU
 /** Per backend: is it LM Studio (has the native API), and its model listing. */
 const native = new Map<string, { isLmStudio: boolean; models: LmModel[]; at: number; lastAction: string | null }>();
 const locks = new Map<string, Promise<unknown>>();
+/** backend|model → until when not to try again after LM Studio loaded it with less than asked. */
+const backoff = new Map<string, number>();
+const backoffMs = Math.max(60_000, parseInt(process.env.LMSTUDIO_SHORT_BACKOFF_MS || '1800000'));
 let timer: NodeJS.Timeout | null = null;
 
 export function contextFor(model: string): number {
@@ -122,10 +125,17 @@ async function doEnsure(id: string, baseUrl: string, model: string, context: num
       if (r.ok) break;
     }
   }
-  await listNative(id, baseUrl);
+  const after = await listNative(id, baseUrl);
   if (!r.ok) {
+    backoff.set(`${id}|${model.toLowerCase()}`, Date.now() + backoffMs);
     note(id, `could not load ${plan.key} at ${context}: ${r.status} ${r.text}`);
     return 'failed';
+  }
+  // LM Studio may lower the context to fit memory. Don't reload in a loop; try again later.
+  if (after && planLoad(after, model, context).action !== 'ok') {
+    backoff.set(`${id}|${model.toLowerCase()}`, Date.now() + backoffMs);
+    note(id, `LM Studio loaded ${plan.key} with less than ${context} tokens (not enough GPU memory); retrying in ${Math.round(backoffMs / 60000)} min`);
+    return 'short';
   }
   note(id, `loaded ${plan.key} at context ${context}`);
   return 'loaded';
@@ -142,6 +152,7 @@ export function ensureLoaded(id: string, baseUrl: string, model: string): Promis
     return Promise.resolve('ok');
   }
   const key = `${id}|${model.toLowerCase()}`;
+  if ((backoff.get(key) ?? 0) > Date.now()) return Promise.resolve('short');
   const running = locks.get(key);
   if (running) return running as Promise<string>;
   const p = doEnsure(id, baseUrl, model, context).finally(() => locks.delete(key));

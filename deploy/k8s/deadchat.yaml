@@ -54,8 +54,9 @@ data:
   # LM Studio and Ollama share the 4090. DeadChat keeps these LM Studio models loaded with this
   # context (Admin -> Models num_ctx overrides it) and, when a load fails for lack of memory, unloads
   # Ollama models on the GPU box, largest first, except the ones listed in LMSTUDIO_KEEP_OLLAMA.
-  # 16384 matches what Pip and Hazel send; qwen3:14b is their talk + code model.
-  LMSTUDIO_PIN: "andy-4.2=16384"
+  # LM Studio's 4 parallel slots share one KV cache of this size, and it is also the most one request
+  # can use: 32768 gives Pip and Hazel 16k each at once. qwen3:14b is their talk + code model.
+  LMSTUDIO_PIN: "andy-4.2=32768"
   LMSTUDIO_KEEP_OLLAMA: "qwen3:14b"
   OLLAMA_MODEL: "qwen3.8:27b"
   CHAT_NUM_CTX: "32768"
