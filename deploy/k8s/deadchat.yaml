@@ -85,6 +85,9 @@ spec:
       app.kubernetes.io/name: deadchat-backend
   template:
     metadata:
+      annotations:
+        # Env comes from the ConfigMap, read at start: change this to restart after a config change.
+        deadchat/config-rev: "2026-12-13-unpin-andy"
       labels:
         app.kubernetes.io/name: deadchat-backend
     spec:
