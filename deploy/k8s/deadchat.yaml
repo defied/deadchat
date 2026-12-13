@@ -51,12 +51,12 @@ data:
   # serves Andy-4.2 (Mindcraft-CE; its makers recommend LM Studio). The public /v1 API and the chat
   # page send requests for its models there.
   OPENAI_BACKENDS: "lmstudio=http://192.168.0.106:1234/v1"
-  # LM Studio and Ollama share the 4090. DeadChat keeps these LM Studio models loaded with this
-  # context (Admin -> Models num_ctx overrides it) and, when a load fails for lack of memory, unloads
-  # Ollama models on the GPU box, largest first, except the ones listed in LMSTUDIO_KEEP_OLLAMA.
-  # LM Studio's 4 parallel slots share one KV cache of this size, and it is also the most one request
-  # can use: 32768 gives Pip and Hazel 16k each at once. qwen3:14b is their talk + code model.
-  LMSTUDIO_PIN: "andy-4.2=32768"
+  # LM Studio and Ollama share the 4090. DeadChat loads an LM Studio model it sends a request to with
+  # the context it would give it on Ollama (Admin -> Models num_ctx, else CHAT_NUM_CTX) and, when a
+  # load fails for lack of memory, unloads Ollama models on the GPU box, largest first, except the ones
+  # listed in LMSTUDIO_KEEP_OLLAMA. Nothing is pinned: the agentcraft characters keep Andy-4.2 loaded
+  # themselves while awake, and unload it in sleep mode ("agents sleep"), which a pin would undo.
+  LMSTUDIO_PIN: ""
   LMSTUDIO_KEEP_OLLAMA: "qwen3:14b"
   OLLAMA_MODEL: "qwen3.8:27b"
   CHAT_NUM_CTX: "32768"
