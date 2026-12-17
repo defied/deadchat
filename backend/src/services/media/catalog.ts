@@ -32,6 +32,17 @@ export interface MediaParams {
   refImages?: string[];
   /** generate a soundtrack where the model supports it */
   audio?: boolean;
+  /** An explicit camera move (camera-control models): one of the shot movements. */
+  camera?: CameraMove;
+}
+
+export interface CameraMove {
+  /** 'Pan', 'Tilt', 'Dolly in', 'Arc'… (the shot movements; see the DeadchatCameraPath node). */
+  move: string;
+  /** left / right / up / down; default is right or up. */
+  direction?: 'left' | 'right' | 'up' | 'down';
+  /** How far the move goes, 1 = the node's normal distance. */
+  strength?: number;
 }
 
 export interface MediaModel {
@@ -51,6 +62,10 @@ export interface MediaModel {
   acceptsImage?: boolean;
   /** takes up to this many reference images (multi-reference editing) */
   maxRefs?: number;
+  /** follows an explicit camera path (MediaParams.camera) */
+  cameraControl?: boolean;
+  /** custom ComfyUI nodes the graph needs (local models), e.g. deploy/gpu-box/custom_nodes */
+  nodes?: string[];
   summary: string;
   strengths: string[];
   ratios: Ratio[];
@@ -259,6 +274,62 @@ export const MEDIA_MODELS: MediaModel[] = [
       set(g, '129:161', 'value', Math.min(8, Math.max(2, p.duration ?? 5)));
       set(g, '129:131', 'value', !!p.fast); // lightx2v 4-step LoRAs
       set(g, '97', 'image', p.image);
+    },
+  },
+  {
+    id: 'wan22-14b-camera',
+    label: 'Wan 2.2 14B · camera control',
+    vendor: 'Alibaba Wan',
+    kind: 'video',
+    backend: 'local',
+    needsImage: true,
+    cameraControl: true,
+    summary: 'Animates a start image along an exact camera path: pan, tilt, dolly, truck, pedestal, zoom, arc, crane or handheld.',
+    strengths: ['camera moves that follow the shot', 'consistency with the start image'],
+    ratios: ALL_RATIOS,
+    durations: { min: 2, max: 5, default: 5 },
+    hasFastMode: true,
+    speed: 'draft ~2 min · final ~9 min',
+    files: [
+      'diffusion_models/wan2.2_fun_camera_high_noise_14B_fp8_scaled.safetensors', 'diffusion_models/wan2.2_fun_camera_low_noise_14B_fp8_scaled.safetensors',
+      'loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors', 'loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors',
+      'vae/wan_2.1_vae.safetensors', 'text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors',
+    ],
+    nodes: ['DeadchatCameraPath'],
+    defaults: { ratio: '16:9' },
+    apply(g, p) {
+      const [w, h] = sizeOf(SIZE_WAN14B, p.ratio);
+      const secs = Math.min(5, Math.max(2, Math.round(p.duration ?? 5)));
+      set(g, '107', 'text', p.prompt);
+      if (p.negative) set(g, '99', 'text', p.negative);
+      set(g, '102', 'noise_seed', p.seed);
+      set(g, '97', 'image', p.image);
+      // The camera path: DeadChat's own node knows every shot move (ComfyUI's
+      // WanCameraEmbedding only has sideways moves, dolly and roll).
+      g['108'] = {
+        class_type: 'DeadchatCameraPath',
+        inputs: {
+          move: p.camera?.move ?? 'Static',
+          direction: p.camera?.direction ?? 'default',
+          width: w,
+          height: h,
+          length: secs * 16 + 1,
+          strength: p.camera?.strength ?? 1,
+        },
+      };
+      if (p.fast) {
+        // lightx2v 4-step LoRAs: much faster, but the template warns motion gets weaker.
+        g['dc_lora_hi'] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: 'wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors', strength_model: 1, model: ['92', 0] } };
+        g['dc_lora_lo'] = { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: 'wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors', strength_model: 1, model: ['95', 0] } };
+        set(g, '100', 'model', ['dc_lora_hi', 0]);
+        set(g, '101', 'model', ['dc_lora_lo', 0]);
+        for (const [n, start, end] of [['102', 0, 2], ['103', 2, 10000]] as const) {
+          set(g, n, 'steps', 4);
+          set(g, n, 'cfg', 1);
+          set(g, n, 'start_at_step', start);
+          set(g, n, 'end_at_step', end);
+        }
+      }
     },
   },
   {
@@ -843,6 +914,7 @@ export function resolveParams(model: MediaModel, params: Partial<MediaParams> & 
     image: params.image,
     refImages: model.maxRefs && params.refImages?.length ? params.refImages.slice(0, model.maxRefs) : undefined,
     audio: params.audio,
+    camera: model.cameraControl ? params.camera : undefined,
   };
 }
 

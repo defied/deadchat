@@ -81,7 +81,7 @@ function summarizeComfyError(text: string): string {
 
 // ── Availability ─────────────────────────────────────────────────────────────
 
-let cache: { at: number; files: Set<string>; reachable: boolean; apiNodes: boolean } | null = null;
+let cache: { at: number; files: Set<string>; reachable: boolean; apiNodes: boolean; nodes: Set<string> } | null = null;
 const FOLDERS = ['diffusion_models', 'text_encoders', 'vae', 'loras', 'checkpoints'];
 
 async function snapshot() {
@@ -89,6 +89,7 @@ async function snapshot() {
   const files = new Set<string>();
   let reachable = false;
   let apiNodes = false;
+  const nodes = new Set<string>();
   try {
     const results = await Promise.all(
       FOLDERS.map(async (folder) => {
@@ -100,15 +101,38 @@ async function snapshot() {
     for (const { folder, list } of results) for (const f of list) files.add(`${folder}/${f.replace(/\\/g, '/')}`);
     const oi = await fetch(`${base()}/object_info/ByteDance2TextToVideoNode`, { signal: AbortSignal.timeout(5000) });
     apiNodes = oi.ok && Object.keys((await oi.json()) as object).length > 0;
+    // Custom nodes local graphs need (e.g. DeadChat's camera path).
+    const wanted = [...new Set(MEDIA_MODELS.flatMap((m) => m.nodes ?? []))];
+    await Promise.all(
+      wanted.map(async (n) => {
+        const r = await fetch(`${base()}/object_info/${n}`, { signal: AbortSignal.timeout(5000) });
+        if (r.ok && Object.keys((await r.json()) as object).length > 0) nodes.add(n);
+      }),
+    );
   } catch {
     reachable = false;
   }
-  cache = { at: Date.now(), files, reachable, apiNodes };
+  cache = { at: Date.now(), files, reachable, apiNodes, nodes };
   return cache;
 }
 
 export function invalidateAvailability(): void {
   cache = null;
+}
+
+/**
+ * What the last availability check found for a model, without waiting: true or
+ * false, or undefined when nothing's been checked yet (a check starts then).
+ */
+export function knownAvailable(id: string): boolean | undefined {
+  if (!cache || Date.now() - cache.at > 5 * 60_000) {
+    void snapshot().catch(() => undefined);
+    if (!cache) return undefined;
+  }
+  const m = MEDIA_MODELS.find((x) => x.id === id);
+  if (!m || m.backend !== 'local') return undefined;
+  const has = (f: string) => cache!.files.has(f) || (f.startsWith('text_encoders/') && cache!.files.has(f.replace('text_encoders/', 'clip/')));
+  return cache.reachable && (m.files ?? []).every(has) && (m.nodes ?? []).every((n) => cache!.nodes.has(n));
 }
 
 export interface ModelAvailability {
@@ -147,7 +171,12 @@ export async function availabilityFor(models = MEDIA_MODELS): Promise<Record<str
         if (f.startsWith('text_encoders/') && snap.files.has(f.replace('text_encoders/', 'clip/'))) return false;
         return true;
       });
-      out[m.id] = missing.length ? { available: false, reason: 'Model files not installed', missingFiles: missing } : { available: true };
+      const noNode = (m.nodes ?? []).filter((n) => !snap.nodes.has(n));
+      out[m.id] = missing.length
+        ? { available: false, reason: 'Model files not installed', missingFiles: missing }
+        : noNode.length
+          ? { available: false, reason: `Custom ComfyUI node not installed: ${noNode.join(', ')} (deploy/gpu-box/custom_nodes)` }
+          : { available: true };
     }
   }
   return out;

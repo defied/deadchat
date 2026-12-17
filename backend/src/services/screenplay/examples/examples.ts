@@ -10,6 +10,7 @@ import db from '../../../db/connection';
 import { cancel, enqueue, getJob } from '../../jobQueue';
 import { getMedia, getMediaPath, saveMedia, saveMediaFile } from '../../mediaStore';
 import { getMediaModel, type MediaModel, type Ratio } from '../../media/catalog';
+import { knownAvailable } from '../../media/runner';
 import { getShotCheckModel } from '../../media/settings';
 import { localChat } from '../../media/enhance';
 import { SETUP_FIELDS, type SetupField, type ShotSetup } from '../cinema';
@@ -22,8 +23,28 @@ import { imageStills, videoStills, type Stills } from './frames';
 
 export const EXAMPLE_MODEL = 'flux2-dev';
 const NEGATIVE = 'text, subtitles, captions, watermark, logo, signature, deformed hands, extra limbs, duplicate person, clones';
-/** Image-to-video for camera moves: the best local motion model, then the fast one. */
-export const CLIP_MODELS = ['wan22-14b-i2v', 'wan22-5b'];
+/**
+ * Image-to-video for camera moves. Wan 2.2 Fun Camera follows an explicit camera
+ * path (DeadChat's camera node); without it, the move is only described in words.
+ */
+export const CAMERA_MODEL = 'wan22-14b-camera';
+export const CLIP_MODELS = [CAMERA_MODEL, 'wan22-14b-i2v', 'wan22-5b'];
+/** Stills ShotVL looks at to read a clip's camera move (more than for an example: the move is the point). */
+const CLIP_STILLS = 12;
+/**
+ * Moves ShotVL can't reliably tell apart in a short clip, accepted for each other:
+ * an arc reads as a truck or pan, a crane as a pedestal or tilt, a dolly as a zoom.
+ */
+export const CLOSE_MOVES: Record<string, string[]> = {
+  Arc: ['Truck', 'Pan'],
+  Truck: ['Arc'],
+  Crane: ['Pedestal', 'Tilt'],
+  Pedestal: ['Crane'],
+  'Dolly in': ['Zoom in'],
+  'Dolly out': ['Zoom out'],
+  'Zoom in': ['Dolly in'],
+  'Zoom out': ['Dolly out'],
+};
 const CLIP_NEGATIVE = 'static image, frozen frame, morphing, face changing, flicker, jump cut, text, watermark, extra limbs, distorted face';
 /** Photos of one character given to FLUX.2, so it gets the face from more than one angle. */
 const PHOTOS_PER_PERSON = 2;
@@ -422,9 +443,14 @@ export function startClip(sp: Screenplay, frame: ScreenplayMedia): ScreenplayMed
   return { ...row, meta: JSON.stringify({ clip }) };
 }
 
+/** The camera-path model once the GPU box has it (weights and node), else the best prompt-only one. */
 function clipModel(): MediaModel | undefined {
-  return CLIP_MODELS.map((id) => getMediaModel(id)).find((m): m is MediaModel => !!m && m.kind === 'video');
+  return CLIP_MODELS.map((id) => getMediaModel(id)).find(
+    (m): m is MediaModel => !!m && m.kind === 'video' && (m.id === CAMERA_MODEL ? clipDeps.available(m.id) === true : clipDeps.available(m.id) !== false),
+  );
 }
+
+export const clipDeps = { available: knownAvailable };
 
 function enqueueClip(sp: Screenplay, frame: ScreenplayMedia, gen: GeneratedMeta, model: MediaModel, attempt: number, missed?: ClipMismatch[]): { jobId: number; prompt: string } {
   const shot = sp.doc.shots.find((s) => s.id === frame.target);
@@ -446,9 +472,11 @@ function enqueueClip(sp: Screenplay, frame: ScreenplayMedia, gen: GeneratedMeta,
       ratio: nearestRatio(model, exMeta.width, exMeta.height),
       seed: Math.floor(Math.random() * 2_147_483_647) + attempt,
       duration: seconds,
-      fast: !!model.hasFastMode,
+      // The camera model keeps full steps: its 4-step LoRA weakens the motion.
+      fast: model.id !== CAMERA_MODEL && !!model.hasFastMode,
       enhance: false,
       imageMediaId: frame.media_id!,
+      ...(model.cameraControl ? { camera: { move: gen.motion! } } : {}),
     },
     { userId: sp.userId, heavy: true },
   );
@@ -457,8 +485,9 @@ function enqueueClip(sp: Screenplay, frame: ScreenplayMedia, gen: GeneratedMeta,
 
 /** What in ShotVL's read of a clip doesn't match the values it was made for. */
 export function clipMismatches(expect: ShotSetup, read: ShotSetup): ClipMismatch[] {
+  const same = (f: SetupField) => read[f] === expect[f] || (f === 'movement' && !!read[f] && (CLOSE_MOVES[expect[f]!] ?? []).includes(read[f]!));
   return (Object.keys(expect) as SetupField[])
-    .filter((f) => expect[f] && read[f] !== expect[f])
+    .filter((f) => expect[f] && !same(f))
     .map((f) => ({ field: f, want: expect[f]!, ...(read[f] ? { got: read[f] } : {}) }));
 }
 
@@ -485,7 +514,7 @@ async function checkClip(sp: Screenplay, rowId: number, mediaId: number): Promis
   const media = getMedia(mediaId);
   if (!row || !clip || !media) throw new Error('the clip is missing');
   const expect = clip.expect ?? { movement: clip.movement };
-  const stills = await exampleDeps.videoStills(getMediaPath(media.filename));
+  const stills = await exampleDeps.videoStills(getMediaPath(media.filename), undefined, CLIP_STILLS);
   // Size, angle and the rest are read on the first frame (where the shot starts); the move across all of them.
   const read = await exampleDeps.analyze({ ...stills, key: 0 }, 'video');
   const wrong = clipMismatches(expect, read);

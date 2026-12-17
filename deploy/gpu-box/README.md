@@ -29,6 +29,19 @@ DeadChat (k8s) sends every image/video job to this ComfyUI at http://192.168.0.1
 Installed: Z-Image Turbo, Qwen-Image 2512, FLUX.2 [dev] fp8, Wan 2.2 TI2V 5B, Wan 2.2 14B I2V (+ lightx2v),
 LTX-2.5 22B int8. Deferred for disk space: Wan 2.2 14B T2V, Qwen-Image-Edit 2511.
 
+## Camera moves for screenplay shots (Wan 2.2 Fun Camera + DeadChat node)
+Screenplay shots with a camera movement (Arc, Dolly in, Crane…) render along an explicit camera path when
+both of these are on the box; until then DeadChat falls back to Wan 2.2 14B I2V with the move described in words.
+1. Weights (~28.5 GB): `tools\download_models.py fun_camera` (after `tools\comfy_models.py plan`), or download
+   `wan2.2_fun_camera_high_noise_14B_fp8_scaled.safetensors` and `wan2.2_fun_camera_low_noise_14B_fp8_scaled.safetensors`
+   from `Comfy-Org/Wan_2.2_ComfyUI_Repackaged` (`split_files/diffusion_models`) into `models\diffusion_models`.
+   The lightx2v LoRAs, Wan 2.1 VAE and umT5 encoder are already installed for Wan 2.2 14B I2V.
+2. Node: copy `custom_nodes\deadchat_camera` from this folder into `C:\Users\defie\ComfyUI-Shared\custom_nodes`
+   and restart ComfyUI. It adds **DeadChat Camera Path (Wan)**: pan, tilt, dolly, truck, pedestal, zoom, handheld,
+   arc (orbit around the subject) and crane, which ComfyUI's own WanCameraEmbedding doesn't have.
+   `python -m unittest test_paths` in that folder checks the paths (numpy only).
+3. Admin › Media should then list *Wan 2.2 14B · camera control* as available.
+
 ## Updating ComfyUI or adding a model
 1. `cd ComfyUI\ComfyUI && git fetch --tags && git checkout vX.Y.Z && ..\standalone-env\python.exe -m pip install -r requirements.txt`
    (keep the CUDA torch: never let pip replace it with a `+cpu` build).

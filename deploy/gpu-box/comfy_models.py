@@ -14,6 +14,7 @@ TEMPLATES = [
     "video_wan2_2_5B_ti2v",         # fast video t2v+i2v
     "video_wan2_2_14B_t2v",         # quality t2v
     "video_wan2_2_14B_i2v",         # quality i2v
+    "video_wan2_2_14B_fun_camera",  # camera-path i2v (screenplay shot moves)
     "video_ltx2_5_t2v",             # video + audio
     "video_ltx2_5_i2v",
 ]
