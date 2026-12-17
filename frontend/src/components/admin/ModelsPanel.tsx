@@ -3,7 +3,7 @@ import {
   Download, Trash2, Check, Copy, Info, Play, Plus, X, RefreshCw, Loader2, Sliders, Server, RotateCcw,
 } from 'lucide-react';
 import * as ollamaApi from '../../api/ollama';
-import type { OllamaModel, RunningModel, BackendUrlInfo } from '../../api/ollama';
+import type { OllamaModel, RunningModel, BackendUrlInfo, OllamaBackendInfo } from '../../api/ollama';
 import { ModelSettingsEditor } from './ModelSettingsEditor';
 import { BackendsCard } from './BackendsCard';
 
@@ -25,6 +25,9 @@ export function ModelsPanel() {
   const [pullName, setPullName] = useState('');
   const [pulling, setPulling] = useState(false);
   const [pullProgress, setPullProgress] = useState<string[]>([]);
+  // Which Ollama backend a pull goes to; defaults to the primary (the GPU box).
+  const [pullBackends, setPullBackends] = useState<OllamaBackendInfo[]>([]);
+  const [pullBackend, setPullBackend] = useState('');
 
   // Create state
   const [showCreate, setShowCreate] = useState(false);
@@ -142,10 +145,26 @@ export function ModelsPanel() {
     }
   };
 
+  useEffect(() => {
+    if (!showPull) return;
+    ollamaApi.listBackends()
+      .then((bs) => {
+        setPullBackends(bs);
+        setPullBackend((cur) => (cur && bs.some((b) => b.id === cur)
+          ? cur
+          : bs.find((b) => b.primary)?.id || bs[0]?.id || ''));
+      })
+      .catch(() => setPullBackends([]));
+  }, [showPull]);
+
+  const selectedPullBackend = pullBackends.find((b) => b.id === pullBackend);
+  const pullBackendOffline = selectedPullBackend ? !selectedPullBackend.available : false;
+
   const handlePull = async () => {
     if (!pullName.trim()) return;
     setPulling(true);
     setPullProgress([]);
+    const target = pullBackend || undefined;
     try {
       await ollamaApi.pullModel(pullName.trim(), (line) => {
         try {
@@ -164,9 +183,9 @@ export function ModelsPanel() {
         } catch {
           setPullProgress((prev) => [...prev, line]);
         }
-      });
+      }, target);
+      setPullProgress((prev) => [...prev, `Done: ${pullName.trim()} is on ${target || 'the primary backend'}.`]);
       setPullName('');
-      setShowPull(false);
       refresh();
     } catch (err: any) {
       setPullProgress((prev) => [...prev, `Error: ${err.message}`]);
@@ -401,21 +420,45 @@ export function ModelsPanel() {
         }}>
           <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 10 }}>Pull a model</div>
           <div style={{ display: 'flex', gap: 8 }}>
+            {pullBackends.length > 1 && (
+              <select
+                value={pullBackend}
+                onChange={(e) => setPullBackend(e.target.value)}
+                disabled={pulling}
+                title="Which Ollama server downloads and stores the model"
+                style={{
+                  padding: '10px 12px', background: 'var(--color-surface-light)',
+                  border: '1px solid var(--color-border)', borderRadius: 'var(--radius)',
+                  color: 'var(--color-text)', fontSize: 13,
+                }}
+              >
+                {pullBackends.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.id}{b.primary ? ' (primary)' : ''}{b.available ? '' : ' — offline'}
+                  </option>
+                ))}
+              </select>
+            )}
             <input
               value={pullName}
               onChange={(e) => setPullName(e.target.value)}
-              placeholder="e.g. llama3, gemma4, mistral"
+              placeholder="e.g. llama3, gemma4, hf.co/user/repo-GGUF:Q4_K_M"
               disabled={pulling}
               style={{ flex: 1 }}
               onKeyDown={(e) => e.key === 'Enter' && handlePull()}
             />
-            <button onClick={handlePull} disabled={pulling || !pullName.trim()} style={{
+            <button onClick={handlePull} disabled={pulling || !pullName.trim() || pullBackendOffline} style={{
               padding: '10px 20px', background: 'var(--color-accent)', border: 'none',
               color: '#fff', fontWeight: 500, borderRadius: 'var(--radius)', cursor: 'pointer',
             }}>
               {pulling ? 'Pulling...' : 'Pull'}
             </button>
           </div>
+          {pullBackendOffline && (
+            <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-text-dim)' }}>
+              {pullBackend} is offline right now{selectedPullBackend?.error ? ` (${selectedPullBackend.error})` : ''}. Pick another backend or wait for it to come back.
+            </div>
+          )}
           {pullProgress.length > 0 && (
             <div style={{
               marginTop: 10, padding: 10, background: 'var(--color-bg)', borderRadius: 'var(--radius)',

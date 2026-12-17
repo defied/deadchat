@@ -186,12 +186,15 @@ export async function listRunning(): Promise<RunningModel[]> {
   return data.models || [];
 }
 
+/** Pull `name` onto one backend (its id from listBackends); the primary when omitted. */
 export async function pullModel(
   name: string,
-  onProgress: (line: string) => void
+  onProgress: (line: string) => void,
+  backend?: string
 ): Promise<void> {
+  const query = backend ? `?backend=${encodeURIComponent(backend)}` : '';
   const response = await fetch(
-    `${import.meta.env.VITE_API_URL || ''}/api/ollama/pull`,
+    `${import.meta.env.VITE_API_URL || ''}/api/ollama/pull${query}`,
     {
       method: 'POST',
       headers: {
@@ -204,12 +207,24 @@ export async function pullModel(
 
   if (!response.ok || !response.body) {
     const text = await response.text();
-    throw new Error(text || 'Pull failed');
+    let message = text;
+    try { message = JSON.parse(text).error || text; } catch { /* not JSON */ }
+    throw new Error(message || 'Pull failed');
   }
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
+
+  // Ollama reports a failed pull as {"error": "..."} inside a 200 stream.
+  const handle = (line: string) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    let error: string | undefined;
+    try { error = JSON.parse(trimmed).error; } catch { /* progress text */ }
+    if (error) throw new Error(error);
+    onProgress(trimmed);
+  };
 
   while (true) {
     const { done, value } = await reader.read();
@@ -217,11 +232,9 @@ export async function pullModel(
     buffer += decoder.decode(value, { stream: true });
     const lines = buffer.split('\n');
     buffer = lines.pop() || '';
-    for (const line of lines) {
-      if (line.trim()) onProgress(line.trim());
-    }
+    for (const line of lines) handle(line);
   }
-  if (buffer.trim()) onProgress(buffer.trim());
+  handle(buffer);
 }
 
 export async function deleteModel(name: string): Promise<void> {

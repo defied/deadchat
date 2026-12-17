@@ -7,6 +7,7 @@ import { config } from '../config';
 import db from '../db/connection';
 import { buildSnapshot, fetchNginxStatus, type RunningModelLite } from '../services/liveStats';
 import { getOllamaUrl, getOllamaUrlOverride, setOllamaUrl } from '../services/appSettings';
+import { normalizePullName } from '../services/modelNames';
 import {
   getBackend,
   listBackends,
@@ -164,19 +165,34 @@ router.get('/live-stats', authenticate, adminOnly, async (_req: Request, res: Re
   });
 });
 
-// POST /api/ollama/pull - pull a model (streaming progress)
+// POST /api/ollama/pull?backend=<id> - pull a model onto one backend (streaming progress)
+// Goes to the backend named by ?backend=, or the primary without it. Unlike the
+// other admin routes it never fails over: a multi-GB pull landing on another
+// machine (e.g. the laptop while the GPU box restarts) is worse than an error.
 router.post('/pull', authenticate, adminOnly, async (req: Request, res: Response): Promise<void> => {
-  const { name } = req.body;
+  const name = normalizePullName(req.body?.name);
   if (!name) {
     res.status(400).json({ error: 'Model name is required' });
     return;
   }
+  const requested = typeof req.query.backend === 'string' && req.query.backend ? req.query.backend : primaryBackendId();
+  const target = listBackends().find((b) => b.id === requested);
+  if (!target) {
+    res.status(400).json({ error: `Unknown backend "${requested}"` });
+    return;
+  }
+  if (!target.available) {
+    res.status(503).json({
+      error: `Backend "${target.id}" is offline (${target.error || 'not responding'}), so nothing was pulled. Pick another backend or try again once it's back.`,
+    });
+    return;
+  }
 
   try {
-    const response = await fetch(`${getOllamaUrl()}/api/pull`, {
+    const response = await fetch(`${target.url}/api/pull`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, stream: true }),
+      body: JSON.stringify({ model: name, stream: true }),
     });
 
     if (!response.ok || !response.body) {
