@@ -2,6 +2,7 @@
 // scene or the whole screenplay. Each one is described (lighting, palette,
 // framing, mood) and that description steers the matching frames.
 
+import { typeFromSetup } from './cinema';
 import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ImagePlus, Loader2, Trash2 } from 'lucide-react';
 import * as api from '../../api/screenplays';
@@ -38,7 +39,7 @@ export function ReferencesTab({ screenplayId, doc, detail, flush, setDetail }: P
     return [
       { value: '', label: 'Whole screenplay (overall look)' },
       ...doc.elements.filter((e) => e.type === 'scene').map((e) => ({ value: e.id, label: `Scene ${scenes.get(e.id)}: ${e.text || '(untitled)'}` })),
-      ...shots.map((s, i) => ({ value: s.id, label: `Shot ${i + 1}${s.type ? ` · ${s.type}` : ''}${sceneOf(s.anchorId) ? ` (scene ${sceneOf(s.anchorId)})` : ''}` })),
+      ...shots.map((s, i) => ({ value: s.id, label: `Shot ${i + 1}${typeFromSetup(s.setup) ? ` · ${typeFromSetup(s.setup)}` : ''}${sceneOf(s.anchorId) ? ` (scene ${sceneOf(s.anchorId)})` : ''}` })),
     ];
   }, [doc.elements, doc.shots]);
 

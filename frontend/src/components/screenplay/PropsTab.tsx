@@ -9,7 +9,7 @@ import type { Detail, Prop, ScreenplayDoc, ShotFind } from '../../api/screenplay
 import { EmptyState, Field } from '../ui';
 import { newId, propsByShot } from './format';
 import { SpImage } from './media';
-import { Tile, msg } from './ShotFinder';
+import { Tile, msg } from './finds';
 import { SearchWords } from './SearchWords';
 import { commentable } from './access';
 

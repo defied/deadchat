@@ -2,6 +2,7 @@
 // soundtrack), the director's vision, and the treatment. Everything here is
 // written and arranged by the user; nothing is generated.
 
+import { typeFromSetup } from './cinema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -96,14 +97,8 @@ export function PitchTab({ screenplayId, title, doc, detail, update, flush, setD
 
 // ── rip reel ─────────────────────────────────────────────────────────────────
 
-/** Where an item's picture comes from: a media id, and whether it moves. */
-/** A shot's picture: the image the writer chose for it, or its latest rendered frame. */
-export function frameOf(shotId: string, doc: ScreenplayDoc | undefined, detail?: Detail): number | null {
-  const own = doc?.shots.find((s) => s.id === shotId)?.frameImage;
-  if (own) {
-    const row = detail?.media.other.find((m) => m.id === own);
-    if (row?.media_id) return row.media_id;
-  }
+/** A shot's picture: its latest ready frame (generated, or a copy of the example). */
+export function frameOf(shotId: string, _doc: ScreenplayDoc | undefined, detail?: Detail): number | null {
   return detail?.media.lastReady[`frame:${shotId}`]?.media_id ?? null;
 }
 
@@ -564,7 +559,7 @@ export function animaticBeats(title: string, doc: ScreenplayDoc, detail?: Detail
       .filter((x): x is number => !!x);
     const extra = { layers, lines: spoken.length ? spoken : undefined };
     if (frame) out.push({ kind: 'image', mediaId: frame, seconds, caption: lines.join('\n') || undefined, ...extra });
-    else out.push({ kind: 'card', shot: true, title: els.find((e) => e.type === 'action')?.text ?? s.type ?? 'Shot', sub: lines.join('\n') || undefined, seconds, ...extra });
+    else out.push({ kind: 'card', shot: true, title: els.find((e) => e.type === 'action')?.text ?? typeFromSetup(s.setup) ?? 'Shot', sub: lines.join('\n') || undefined, seconds, ...extra });
   }
   out.push({ kind: 'card', title: 'End', seconds: 2 });
   return out;
@@ -909,13 +904,6 @@ function PrintPitch({ title, doc, detail, onDone }: { title: string; doc: Screen
     .map((m) => ({ m, meta: soundMeta(m) }))
     .filter((x) => x.meta?.license.attribution)
     .map((x) => soundCredit(x.m.label ?? 'Untitled', x.meta!));
-  // Photos used as frames that ask for credit (CC BY and the like).
-  const frameIds = new Set(doc.shots.map((s) => s.frameImage).filter(Boolean));
-  const photoCredits = (detail?.media.other ?? [])
-    .filter((m) => frameIds.has(m.id))
-    .map((m) => api.foundMeta(m))
-    .filter((f): f is api.FoundMeta => !!f && f.license.attribution)
-    .map((f) => `“${f.title}”${f.creator ? ` by ${f.creator}` : ''} (${f.sourceName}), ${f.license.name}`);
   return (
     <div className="sp-print-pitch-wait">
       {error ? (
@@ -966,12 +954,6 @@ function PrintPitch({ title, doc, detail, onDone }: { title: string; doc: Screen
           <section className="credits">
             <h2>Sound credits</h2>
             <ul>{credits.map((c) => <li key={c}>{c}</li>)}</ul>
-          </section>
-        )}
-        {photoCredits.length > 0 && (
-          <section className="credits">
-            <h2>Photo credits</h2>
-            <ul>{[...new Set(photoCredits)].map((c) => <li key={c}>{c}</li>)}</ul>
           </section>
         )}
       </div>

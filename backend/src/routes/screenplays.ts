@@ -4,43 +4,37 @@
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/auth';
-import { ELEMENT_TYPES, emptyDoc, type Character, type Pitch, type PlanItem, type Reel, type ReelItem, type Screenplay, type ScreenplayDoc, type ScreenplayMedia } from '../services/screenplay/types';
+import { ELEMENT_TYPES, emptyDoc, type Character, type Pitch, type Reel, type ReelItem, type Screenplay, type ScreenplayDoc, type ScreenplayMedia, type ShotSwap } from '../services/screenplay/types';
 import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
 import { saveMedia, saveMediaFile } from '../services/mediaStore';
 import { createHunt, getHunt, keepCandidate, listHunts } from '../services/screenplay/sounds/gatherer';
-import { summarizeShot } from '../services/screenplay/summarize';
 import { addComment, deleteComment, editComment, getComment, listComments, resolveComment } from '../services/screenplay/comments';
 import { notifyScreenplay } from '../ws/screenplayRooms';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
-import { createMentorJob, getMentorJob, markApplied, openMentorJobs } from '../services/screenplay/mentorJobs';
-import { SETUP_FIELDS, cleanSetup, type SetupField } from '../services/screenplay/cinema';
-import type { MentorState } from '../services/screenplay/types';
+import { cleanSetup } from '../services/screenplay/cinema';
+import { addExample, generateFrame, retrim } from '../services/screenplay/examples/examples';
 import { activeFinds, createFind, findMore, getFind, keepFound, latestFind, ownQueries, propTarget } from '../services/screenplay/finds/finder';
 import { queueLines, voiceTarget } from '../services/screenplay/voices';
-import { suggestShots } from '../services/screenplay/suggestShots';
 import { getLatestCharacterAsset, listCharacters as listStudioCharacters } from '../services/characters';
 import { getAsset } from '../services/assetPipeline';
 import * as store from '../services/screenplay/store';
 import {
   REF_VIEWS,
   addReference,
-  planAll,
+  musicStale,
   refreshShots,
   queueCharacterRefs,
   castCharacter,
   queuePropDrawing,
-  recreateCandidates,
-  recreateFrame,
-  reconcile,
   refineAppearance,
   scheduleReconcile,
   syncJobs,
   type RefView,
 } from '../services/screenplay/render';
-import { LENS_TYPES, planMusic } from '../services/screenplay/prompts';
+import { planMusic } from '../services/screenplay/prompts';
 
 const router = Router();
 router.use(authenticate);
@@ -142,32 +136,21 @@ function cleanPitch(p: any): Pitch | undefined { // eslint-disable-line @typescr
   };
 }
 
-const LENS_TYPE_IDS = LENS_TYPES.map((l) => l.id);
 
-function cleanMentor(raw: unknown): MentorState | undefined {
+function cleanSwap(raw: unknown): ShotSwap | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
-  const m = raw as Record<string, unknown>;
-  const fields = Object.keys(SETUP_FIELDS);
-  const messages = (Array.isArray(m.messages) ? m.messages : [])
-    .slice(-40)
-    .map((x) => ({ from: (x as { from?: unknown })?.from === 'writer' ? ('writer' as const) : ('mentor' as const), text: str((x as { text?: unknown })?.text, 2000) ?? '' }))
-    .filter((x) => x.text);
-  const suggestions = (Array.isArray(m.suggestions) ? m.suggestions : [])
-    .slice(0, 8)
-    .map((x) => x as { field?: unknown; value?: unknown; why?: unknown })
-    .filter((x) => typeof x.field === 'string' && fields.includes(x.field) && cleanSetup({ [x.field]: x.value }))
-    .map((x) => ({ field: x.field as SetupField, value: Object.values(cleanSetup({ [x.field as string]: x.value })!)[0]!, why: str(x.why, 300) ?? '' }));
-  const questions = (Array.isArray(m.questions) ? m.questions : [])
-    .slice(0, 4)
-    .map((x) => x as { field?: unknown; question?: unknown; options?: unknown })
-    .map((x) => ({
-      ...(typeof x.field === 'string' && fields.includes(x.field) ? { field: x.field as SetupField } : {}),
-      question: str(x.question, 300) ?? '',
-      options: (Array.isArray(x.options) ? x.options : []).slice(0, 8).map((o) => str(o, 80) ?? '').filter(Boolean),
-    }))
-    .filter((x) => x.question);
-  if (!messages.length && !suggestions.length && !questions.length) return undefined;
-  return { messages, ...(suggestions.length ? { suggestions } : {}), ...(questions.length ? { questions } : {}), ...(m.ready === true ? { ready: true } : {}) };
+  const w = raw as Record<string, unknown>;
+  const map = (v: unknown) =>
+    Object.fromEntries(
+      Object.entries(v && typeof v === 'object' ? (v as Record<string, unknown>) : {})
+        .slice(0, 20)
+        .map(([k, x]) => [k.trim().slice(0, 80), id(x)])
+        .filter(([k, x]) => k && x),
+    );
+  const people = map(w.people);
+  const objects = map(w.objects);
+  if (w.on !== true && !Object.keys(people).length && !Object.keys(objects).length) return undefined;
+  return { ...(w.on === true ? { on: true } : {}), ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(objects).length ? { objects } : {}) };
 }
 
 export function cleanDoc(raw: unknown): ScreenplayDoc {
@@ -177,28 +160,19 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
     .slice(0, 20000)
     .map((e) => ({ id: id(e?.id), type: oneOf(e?.type, ELEMENT_TYPES) ?? 'action', text: str(e?.text, 20000) ?? '' }))
     .filter((e) => e.id);
-  const shots = (Array.isArray(d.shots) ? d.shots : []).slice(0, 5000).map((s) => ({
-    id: id(s?.id),
-    anchorId: id(s?.anchorId),
-    type: str(s?.type, 120),
-    excerpt: str(s?.excerpt, 4000),
-    summary: str(s?.summary, 1000),
-    ...(s?.peopleOptional === true ? { peopleOptional: true } : {}),
-    setup: cleanSetup(s?.setup),
-    mentor: cleanMentor(s?.mentor),
-    seconds: num(s?.seconds, 0, 3600),
-    lens: num(s?.lens, 8, 800),
-    lensType: oneOf(s?.lensType, LENS_TYPE_IDS),
-    music: str(s?.music, 600),
-    notes: str(s?.notes, 2000),
-    adjustments: (Array.isArray(s?.adjustments) ? s.adjustments : [])
-      .slice(0, 40)
-      .map((a) => ({ id: id(a?.id), text: str(a?.text, 600) ?? '', ...(a?.off === true ? { off: true } : {}) }))
-      .filter((a) => a.id),
-    take: num(s?.take, 0, 1e6),
-    ...(s?.locked === true ? { locked: true } : {}),
-    ...(Number.isSafeInteger(s?.frameImage) && (s?.frameImage ?? 0) > 0 ? { frameImage: s.frameImage } : {}),
-  })).filter((s) => s.id && s.anchorId);
+  const shots = (Array.isArray(d.shots) ? d.shots : []).slice(0, 5000).map((s) => {
+    const swap = cleanSwap(s?.swap);
+    return {
+      id: id(s?.id),
+      anchorId: id(s?.anchorId),
+      excerpt: str(s?.excerpt, 4000),
+      ...(Number.isSafeInteger(s?.example) && (s?.example ?? 0) > 0 ? { example: s.example } : {}),
+      setup: cleanSetup(s?.setup),
+      ...(swap ? { swap } : {}),
+      seconds: num(s?.seconds, 0, 3600),
+      music: str(s?.music, 600),
+    };
+  }).filter((s) => s.id && s.anchorId);
   const characters: Character[] = (Array.isArray(d.characters) ? d.characters : []).slice(0, 500).map((c) => ({
     id: id(c?.id),
     name: str(c?.name, 120) ?? '',
@@ -221,27 +195,6 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
         ? { voiceRef: { kind: 'studio' as const, characterId: c.voiceRef.characterId } }
         : {}),
   })).filter((c) => c.id);
-  const plans: ScreenplayDoc['plans'] = {};
-  for (const [k, p] of Object.entries(d.plans && typeof d.plans === 'object' ? d.plans : {}).slice(0, 2000)) {
-    if (!id(k)) continue;
-    const items: PlanItem[] = (Array.isArray(p?.items) ? p.items : []).slice(0, 300).map((it) => ({
-      id: id(it?.id),
-      kind: oneOf(it?.kind, ['character', 'camera', 'light', 'prop'] as const) ?? 'prop',
-      x: num(it?.x, -500, 500) ?? 0,
-      y: num(it?.y, -500, 500) ?? 0,
-      rot: num(it?.rot, -720, 720) ?? 0,
-      ref: it?.ref ? id(it.ref) || undefined : undefined,
-      label: str(it?.label, 80),
-      lens: num(it?.lens, 8, 800),
-      height: oneOf(it?.height, ['ground', 'low', 'eye', 'high', 'overhead'] as const),
-      color: oneOf(it?.color, ['warm', 'neutral', 'cool', 'moonlight', 'red', 'green', 'blue'] as const),
-      quality: oneOf(it?.quality, ['soft', 'hard'] as const),
-      practical: it?.practical === true ? true : undefined,
-      w: num(it?.w, 0.1, 50),
-      h: num(it?.h, 0.1, 50),
-    })).filter((it) => it.id);
-    plans[k] = { items };
-  }
   const s = d.settings ?? {};
   const t = d.titlePage ?? {};
   const pitch = cleanPitch(d.pitch);
@@ -264,12 +217,10 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
     characters,
     ...(props.length ? { props } : {}),
     ...(Object.keys(agentPrompts).length ? { agentPrompts } : {}),
-    plans,
     settings: {
       imageModel: str(s.imageModel, 80),
       ratio: oneOf(s.ratio, ['16:9', '21:9', '4:3', '1:1', '9:16'] as const) ?? base.settings.ratio,
       style: str(s.style, 600),
-      lensType: oneOf(s.lensType, LENS_TYPE_IDS),
       paused: s.paused === true ? true : undefined,
     },
     titlePage: {
@@ -302,30 +253,10 @@ function mediaView(rows: ScreenplayMedia[]) {
 
 function detail(s: Screenplay) {
   syncJobs(s.id);
-  const plans = planAll(s);
   return {
     screenplay: s,
-    plans: Object.fromEntries(
-      s.doc.shots.map((shot) => {
-        const p = plans.get(shot.id)!;
-        return [
-          shot.id,
-          {
-            waiting: p.waiting,
-            blocked: p.blocked,
-            prompt: p.prompt,
-            basePrompt: p.basePrompt,
-            adjusting: p.adjusting,
-            stale: p.stale,
-            musicStale: p.musicStale,
-            adjustNote: p.adjustNote,
-            staging: p.staging,
-            characters: p.characters,
-            music: planMusic(shot).prompt,
-          },
-        ];
-      }),
-    ),
+    /** Per shot: its music cue's description, and whether the cue waits for refresh. */
+    music: Object.fromEntries(s.doc.shots.map((shot) => [shot.id, { prompt: planMusic(shot).prompt, stale: musicStale(s.id, shot) }])),
     media: mediaView(store.listMedia(s.id)),
   };
 }
@@ -476,18 +407,6 @@ router.post('/:id/render-now', owned, (_req, res) =>
   }),
 );
 
-// Refresh one shot: apply its shot-box changes (and anything else waiting) and render now.
-router.post('/:id/shots/:shotId/refresh', owned, (req, res) =>
-  wrap(res, () => {
-    const s = sp(res);
-    const shot = s.doc.shots.find((x) => x.id === req.params.shotId);
-    if (!shot) throw new Error('Shot not found');
-    if (shot.locked) throw new Error('This shot is locked. Unlock it to re-render.');
-    refreshShots(s.id, [String(req.params.shotId)]);
-    return detail(store.getScreenplay(s.id)!);
-  }),
-);
-
 function characterOf(s: Screenplay, cid: string): Character {
   const c = s.doc.characters.find((x) => x.id === cid);
   if (!c) throw new Error('Save the character first');
@@ -553,14 +472,6 @@ router.post('/:id/reel', owned, reelUpload.single('file'), (req, res) =>
   }),
 );
 
-// Suggest shots for one scene (the client adds them to the document, so they can be undone).
-router.post('/:id/shots/suggest', owned, (req, res) =>
-  wrap(res, async () => {
-    const density = oneOf(req.body?.density, ['fewer', 'normal', 'more'] as const) ?? 'normal';
-    return suggestShots(sp(res), id(req.body?.sceneId), density);
-  }),
-);
-
 // ── voices: spoken dialogue for the animatic ─────────────────────────────────
 
 // Your Studio characters that have a voice ready (before /:id).
@@ -614,76 +525,52 @@ function findOf(s: Screenplay, fid: unknown) {
   return f;
 }
 
-router.post('/:id/shots/:shotId/finds', owned, (req, res) =>
-  wrap(res, () => {
-    const s = sp(res);
-    const shotId = id(req.params.shotId);
-    if (!s.doc.shots.some((x) => x.id === shotId)) throw new Error('That shot no longer exists. Save and try again.');
-    return { find: createFind(s, shotId, ownQueries(req.body?.queries)) };
-  }),
-);
-
-router.get('/:id/shots/:shotId/finds/latest', owned, (req, res) => wrap(res, () => ({ find: latestFind(sp(res).id, id(req.params.shotId)) })));
-
-// The agent's summary of a highlighted shot (the writer can edit it).
-router.post('/:id/shots/summary', owned, (req, res) =>
-  wrap(res, async () => {
-    const excerpt = (str(req.body?.excerpt, 4000) ?? '').trim();
-    const heading = (str(req.body?.heading, 400) ?? '').trim();
-    return { summary: await summarizeShot(heading, excerpt, sp(res).doc.characters.map((c) => c.name)) };
-  }),
-);
-
-// The shot mentor: one turn of the conversation about how to set up this shot.
-// Runs in the background: returns the job; poll it, then apply its result to the shot.
-router.post('/:id/shots/:shotId/mentor', owned, (req, res) =>
-  wrap(res, () => {
-    const s = sp(res);
-    const shot = s.doc.shots.find((x) => x.id === id(req.params.shotId));
-    if (!shot) throw new Error('That shot no longer exists. Save and try again.');
-    return { job: createMentorJob(s.id, shot.id, str(req.body?.message, 1000) ?? undefined) };
-  }),
-);
-
-router.get('/:id/mentor-jobs', owned, (_req, res) => wrap(res, () => ({ jobs: openMentorJobs(sp(res).id) })));
-
-router.get('/:id/mentor-jobs/:jid', owned, (req, res) =>
-  wrap(res, () => {
-    const j = getMentorJob(Number(req.params.jid));
-    if (!j || j.screenplay_id !== sp(res).id) throw new Error('Not found');
-    return { job: j };
-  }),
-);
-
-router.post('/:id/mentor-jobs/:jid/applied', owned, (req, res) =>
-  wrap(res, () => {
-    const j = getMentorJob(Number(req.params.jid));
-    if (!j || j.screenplay_id !== sp(res).id) throw new Error('Not found');
-    markApplied(j.id);
-    return { ok: true };
-  }),
-);
-
 // Searches still running or finished recently, for the background tasks tray.
 router.get('/:id/finds/active', owned, (_req, res) => wrap(res, () => ({ finds: activeFinds(sp(res).id) })));
 
-// Recreate a shot's picked photo with the film's characters and props (FLUX.2 multi-reference).
-router.get('/:id/shots/:shotId/recreate', owned, (req, res) =>
+// ── shots: an example image or video, read by ShotVL ─────────────────────────
+
+const exampleUpload = multer({ dest: os.tmpdir(), limits: { fileSize: 200 * 1024 * 1024, files: 1 } });
+
+function shotIdOf(s: Screenplay, raw: unknown): string {
+  const shotId = id(raw);
+  if (!s.doc.shots.some((x) => x.id === shotId)) throw new Error('That shot no longer exists. Save and try again.');
+  return shotId;
+}
+
+// An example from a file (multipart "file") or a web link ({ url }).
+router.post('/:id/shots/:shotId/example', owned, exampleUpload.single('file'), (req, res) =>
   wrap(res, () => {
     const s = sp(res);
-    const shot = s.doc.shots.find((x) => x.id === id(req.params.shotId));
-    if (!shot) throw new Error('That shot no longer exists');
-    return recreateCandidates(s, shot);
+    const f = req.file;
+    let shotId: string;
+    try {
+      shotId = shotIdOf(s, req.params.shotId);
+    } catch (e) {
+      if (f) fs.rmSync(f.path, { force: true });
+      throw e;
+    }
+    const url = (str(req.body?.url, 2000) ?? '').trim();
+    if (!f && !url) throw new Error('Drop an image or video, or paste a link to one');
+    const row = f ? addExample(s, shotId, { file: { tmpPath: f.path, mime: f.mimetype, filename: f.originalname || 'example' } }) : addExample(s, shotId, { url });
+    return { ...detail(s), added: row.id };
   }),
 );
 
-router.post('/:id/shots/:shotId/recreate', owned, (req, res) =>
+// Use another part of a video example.
+router.post('/:id/shots/:shotId/example/:rid/trim', owned, (req, res) =>
+  wrap(res, async () => {
+    const s = sp(res);
+    const row = await retrim(s, shotIdOf(s, req.params.shotId), Number(req.params.rid), { in: num(req.body?.in, 0, 36000), out: num(req.body?.out, 0, 36000) });
+    return { ...detail(s), added: row.id };
+  }),
+);
+
+// The shot's frame from its example and current values (the example itself when nothing changed).
+router.post('/:id/shots/:shotId/generate', owned, (req, res) =>
   wrap(res, () => {
     const s = sp(res);
-    const shot = s.doc.shots.find((x) => x.id === id(req.params.shotId));
-    if (!shot) throw new Error('That shot no longer exists. Save and try again.');
-    const ids = (v: unknown) => (Array.isArray(v) ? v.map((x) => id(x)).filter(Boolean).slice(0, 20) : undefined);
-    const row = recreateFrame(s, shot, Number(req.body?.from), { characterIds: ids(req.body?.characterIds), propIds: ids(req.body?.propIds) });
+    const row = generateFrame(s, shotIdOf(s, req.params.shotId));
     return { ...detail(store.getScreenplay(s.id)!), added: row.id };
   }),
 );

@@ -4,6 +4,7 @@
 // and ccMixter through Openverse), and lays out a collection per sound. You
 // listen and keep the ones you want, for a shot or for the library.
 
+import { typeFromSetup } from './cinema';
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, Search, Trash2, Volume2 } from 'lucide-react';
@@ -63,7 +64,7 @@ export function SoundTab({ screenplayId, doc, detail, flush, setDetail, initialS
       { value: '', label: 'Just my description' },
       { value: 'script', label: 'The whole script' },
       ...doc.elements.filter((e) => e.type === 'scene').map((e) => ({ value: e.id, label: `Scene ${scenes.get(e.id)}: ${e.text || '(untitled)'}` })),
-      ...shots.map((s, i) => ({ value: s.id, label: `Shot ${i + 1}${s.type ? ` · ${s.type}` : ''}` })),
+      ...shots.map((s, i) => ({ value: s.id, label: `Shot ${i + 1}${typeFromSetup(s.setup) ? ` · ${typeFromSetup(s.setup)}` : ''}` })),
     ];
   }, [doc.elements, doc.shots]);
   const shotOptions = scopes.filter((s) => doc.shots.some((x) => x.id === s.value));

@@ -18,39 +18,32 @@ export interface ScriptElement {
   text: string;
 }
 
+/**
+ * A shot pinned to a script element: made from an example image or video,
+ * read by ShotVL, and changed by the writer from there.
+ */
 export interface Shot {
   id: string;
   anchorId: string;
-  type?: string;
   /** The script text the writer highlighted for this shot. */
   excerpt?: string;
-  /** What's in the shot, in a sentence (the agent's, editable). */
-  summary?: string;
-  /** Photo search: the photo needn't have a person in it (place, angle and mood). */
-  peopleOptional?: boolean;
-  /** The shot list: size, framing, angle, lens, lighting, composition, movement. */
+  /** Media row id of the shot's example (role 'example'). */
+  example?: number;
+  /** How the shot is made: starts as ShotVL's read of the example; the writer changes it. */
   setup?: ShotSetup;
-  /** The shot mentor's conversation. */
-  mentor?: MentorState;
+  /** Put the film's own cast and props in place of who and what is in the example. */
+  swap?: ShotSwap;
   seconds?: number;
-  lens?: number;
-  lensType?: string;
+  /** Music cue description (Sound tab). */
   music?: string;
-  notes?: string;
-  /** Fine-tuning notes the AI applies to the image prompt (the script is never changed). */
-  adjustments?: Adjustment[];
-  take?: number;
-  /** Keep the current frame and music: nothing re-renders, whatever changes. */
-  locked?: boolean;
-  /** Use this reference image (media row id) as the frame instead of rendering one. */
-  frameImage?: number;
 }
 
-export interface Adjustment {
-  id: string;
-  text: string;
-  /** Kept but not applied. */
-  off?: boolean;
+export interface ShotSwap {
+  on?: boolean;
+  /** A person in the example (ShotVL's label) → character id. */
+  people?: Record<string, string>;
+  /** An object in the example → prop id. */
+  objects?: Record<string, string>;
 }
 
 export type CharacterKind = 'human' | 'animal' | 'creature' | 'robot' | 'alien' | 'spirit' | 'other';
@@ -76,50 +69,12 @@ export interface Character {
   voiceRef?: { kind: 'upload'; mediaRowId: number } | { kind: 'studio'; characterId: number };
 }
 
-export type PlanItemKind = 'character' | 'camera' | 'light' | 'prop';
-
-export interface PlanItem {
-  id: string;
-  kind: PlanItemKind;
-  x: number;
-  y: number;
-  rot: number;
-  ref?: string;
-  label?: string;
-  lens?: number;
-  height?: 'ground' | 'low' | 'eye' | 'high' | 'overhead';
-  color?: 'warm' | 'neutral' | 'cool' | 'moonlight' | 'red' | 'green' | 'blue';
-  quality?: 'soft' | 'hard';
-  practical?: boolean;
-  w?: number;
-  h?: number;
-}
-
-export interface SetPlan {
-  items: PlanItem[];
-}
-
 export interface ScreenplaySettings {
   imageModel?: string;
   ratio?: '16:9' | '21:9' | '4:3' | '1:1' | '9:16';
   style?: string;
-  lensType?: string;
   paused?: boolean;
 }
-
-/** Lens families: what kind of glass, separate from focal length. */
-export const LENS_TYPES = [
-  { id: 'spherical', label: 'Spherical (modern cine prime)' },
-  { id: 'anamorphic', label: 'Anamorphic' },
-  { id: 'vintage-anamorphic', label: 'Vintage anamorphic' },
-  { id: 'vintage-prime', label: 'Vintage spherical prime' },
-  { id: 'cine-zoom', label: 'Cine zoom' },
-  { id: 'still-lens', label: 'Still-photo lens' },
-  { id: 'macro', label: 'Macro' },
-  { id: 'tilt-shift', label: 'Tilt-shift' },
-  { id: 'fisheye', label: 'Fisheye' },
-] as const;
-
 
 export interface TitlePage {
   title?: string;
@@ -147,7 +102,6 @@ export interface ScreenplayDoc {
   props?: Prop[];
   /** The writer's own instructions for film agents, by agent id. */
   agentPrompts?: Record<string, string>;
-  plans: Record<string, SetPlan>;
   settings: ScreenplaySettings;
   titlePage?: TitlePage;
   /** Rip reel, director's vision and treatment: all written by the user. */
@@ -223,7 +177,7 @@ export interface ReelItem {
   caption?: string;
 }
 
-export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop';
+export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example';
 
 export interface ScreenplayMedia {
   id: number;
@@ -243,28 +197,10 @@ export interface ScreenplayMedia {
   meta?: string | null;
 }
 
-export interface ShotPlanView {
-  waiting?: string;
-  blocked?: string;
-  prompt?: string;
-  /** The prompt from the script alone, before adjustment notes. */
-  basePrompt?: string;
-  /** Adjustment notes are being applied by the AI. */
-  adjusting?: boolean;
-  /** The frame is out of date for a reason other than its script block; waits for refresh. */
-  stale?: boolean;
-  /** The music cue is out of date; waits for refresh. */
-  musicStale?: boolean;
-  /** Set when the AI couldn't apply the notes and they were added as written. */
-  adjustNote?: string;
-  staging?: string;
-  characters: string[];
-  music?: string;
-}
-
 export interface Detail {
   screenplay: Screenplay;
-  plans: Record<string, ShotPlanView>;
+  /** Per shot: its music cue's description, and whether the cue waits for refresh. */
+  music: Record<string, { prompt?: string; stale?: boolean }>;
   media: {
     /** keyed "frame:<shotId>" / "music:<shotId>" */
     latest: Record<string, ScreenplayMedia>;
@@ -323,12 +259,6 @@ export async function unshareScreenplay(id: number, userId: number): Promise<Det
 
 export async function renderNow(id: number): Promise<Detail> {
   const { data } = await client.post<Detail>(`/api/screenplays/${id}/render-now`);
-  return data;
-}
-
-/** Apply a shot's changes and render it now. */
-export async function refreshShot(id: number, shotId: string): Promise<Detail> {
-  const { data } = await client.post<Detail>(`/api/screenplays/${id}/shots/${encodeURIComponent(shotId)}/refresh`);
   return data;
 }
 
@@ -526,22 +456,7 @@ export async function speakLines(id: number, shotIds?: string[]): Promise<Detail
 /** Rows that are voice samples or spoken lines rather than gathered sounds. */
 export const isVoiceRow = (m: ScreenplayMedia) => m.target.startsWith('voice:') || m.target.startsWith('line:');
 
-// ── shot suggestions ──
-
-export interface SuggestedShot {
-  anchorId: string;
-  type: string;
-  seconds: number;
-  lens?: number;
-  notes?: string;
-}
-
-export async function suggestShots(id: number, sceneId: string, density: 'fewer' | 'normal' | 'more'): Promise<{ shots: SuggestedShot[]; source: 'ai' | 'rules' }> {
-  const { data } = await client.post<{ shots: SuggestedShot[]; source: 'ai' | 'rules' }>(`/api/screenplays/${id}/shots/suggest`, { sceneId, density }, { timeout: 200_000 });
-  return data;
-}
-
-// ── shot finder ──────────────────────────────────────────────────────────────
+// ── prop finder ──────────────────────────────────────────────────────────────
 
 export interface FoundLicense {
   code: string;
@@ -566,7 +481,7 @@ export interface ImageCandidate {
   height: number | null;
   query: string;
   /** The vision model's look at the photo: 0–10, what it shows, what's missing. */
-  check?: { score: number; sees: string; missing: string; framing?: { seen: string; match: 'yes' | 'close' | 'no' } };
+  check?: { score: number; sees: string; missing: string };
 }
 
 export interface ShotFind {
@@ -577,17 +492,6 @@ export interface ShotFind {
   plan: { look: string; queries: string[]; why?: string[]; notes: string[]; own?: boolean; unchecked?: boolean; turnedDown?: ImageCandidate[]; peopleOptional?: boolean; checklist?: string[] };
   candidates: ImageCandidate[];
   error: string | null;
-}
-
-/** New search for a shot. With `queries`, exactly those words are searched (nothing is planned). */
-export async function startFind(id: number, shotId: string, queries?: string[]): Promise<ShotFind> {
-  const { data } = await client.post<{ find: ShotFind }>(`/api/screenplays/${id}/shots/${shotId}/finds`, queries ? { queries } : {});
-  return data.find;
-}
-
-export async function latestFind(id: number, shotId: string): Promise<ShotFind | null> {
-  const { data } = await client.get<{ find: ShotFind | null }>(`/api/screenplays/${id}/shots/${shotId}/finds/latest`);
-  return data.find;
 }
 
 export async function getFind(id: number, findId: number): Promise<ShotFind> {
@@ -605,7 +509,7 @@ export async function keepFound(id: number, findId: number, key: string): Promis
   return data;
 }
 
-/** Source details of a photo kept from the shot finder. */
+/** Source details of a photo kept from the prop finder. */
 export interface FoundMeta {
   key: string;
   sourceName: string;
@@ -647,86 +551,78 @@ export async function latestPropFind(id: number, propId: string): Promise<ShotFi
   return data.find;
 }
 
-// ── recreate a picked photo with the cast and props ──────────────────────────
+// ── shot examples ────────────────────────────────────────────────────────────
 
-export interface RecreateCandidates {
-  characters: Array<{ id: string; name: string; photo: number | null }>;
-  props: Array<{ id: string; name: string; photo: number | null }>;
+export interface Detected {
+  people: string[];
+  objects: string[];
 }
 
-export async function recreateCandidates(id: number, shotId: string): Promise<RecreateCandidates> {
-  const { data } = await client.get<RecreateCandidates>(`/api/screenplays/${id}/shots/${shotId}/recreate`);
-  return data;
+/** What a shot example row keeps in its meta. */
+export interface ExampleMeta {
+  kind?: 'image' | 'video';
+  source?: string;
+  stage?: 'downloading' | 'reading' | 'done';
+  stills?: number[];
+  key?: number;
+  width?: number;
+  height?: number;
+  duration?: number;
+  in?: number;
+  out?: number;
+  /** ShotVL's read of the example. */
+  analysis?: ShotSetup;
+  detected?: Detected;
 }
 
-export async function recreateFrame(id: number, shotId: string, from: number, characterIds: string[], propIds: string[]): Promise<Detail & { added: number }> {
-  const { data } = await client.post<Detail & { added: number }>(`/api/screenplays/${id}/shots/${shotId}/recreate`, { from, characterIds, propIds });
-  return data;
+/** What a frame made from an example keeps in its meta. */
+export interface GeneratedMeta {
+  example: number;
+  setup: ShotSetup;
+  changes: Array<{ field: SetupField; from?: string; to: string }>;
+  swaps: Array<{ from: string; kind: 'character' | 'prop'; id: string; name: string }>;
 }
 
-export function recreatedFrom(m: ScreenplayMedia | undefined | null): { from: number; characters: string[]; props: string[] } | null {
+function parseMeta<T>(m: ScreenplayMedia | undefined | null): T | null {
   if (!m?.meta) return null;
   try {
-    return (JSON.parse(m.meta) as { recreated?: { from: number; characters: string[]; props: string[] } }).recreated ?? null;
+    return JSON.parse(m.meta) as T;
   } catch {
     return null;
   }
 }
 
-/** The agent's one- or two-sentence summary of a highlighted shot. */
-export async function summarizeShot(id: number, heading: string, excerpt: string): Promise<string> {
-  const { data } = await client.post<{ summary: string }>(`/api/screenplays/${id}/shots/summary`, { heading, excerpt });
-  return data.summary;
+export const exampleMeta = (m: ScreenplayMedia | undefined | null) => parseMeta<ExampleMeta>(m);
+export const generatedMeta = (m: ScreenplayMedia | undefined | null) => parseMeta<{ generated?: GeneratedMeta }>(m)?.generated ?? null;
+
+/** Give a shot an example from a file (image or video). `added` is the example row's id. */
+export async function uploadExample(id: number, shotId: string, file: File, onProgress?: (f: number) => void): Promise<Detail & { added: number }> {
+  const form = new FormData();
+  form.append('file', file, file.name);
+  const { data } = await client.post<Detail & { added: number }>(`/api/screenplays/${id}/shots/${encodeURIComponent(shotId)}/example`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 0,
+    onUploadProgress: (e) => e.total && onProgress?.(e.loaded / e.total),
+  });
+  return data;
 }
 
-// ── shot mentor ──────────────────────────────────────────────────────────────
-
-export interface MentorState {
-  messages: Array<{ from: 'mentor' | 'writer'; text: string }>;
-  suggestions?: Array<{ field: SetupField; value: string; why: string }>;
-  questions?: Array<{ field?: SetupField; question: string; options: string[] }>;
-  ready?: boolean;
+/** Give a shot an example from a web link (an image, a video, or a page with one). */
+export async function linkExample(id: number, shotId: string, url: string): Promise<Detail & { added: number }> {
+  const { data } = await client.post<Detail & { added: number }>(`/api/screenplays/${id}/shots/${encodeURIComponent(shotId)}/example`, { url });
+  return data;
 }
 
-export interface MentorJob {
-  id: number;
-  shot_id: string;
-  message: string | null;
-  status: 'queued' | 'running' | 'done' | 'failed';
-  progress: string;
-  result: MentorState | null;
-  error: string | null;
+/** Use another part of a video example (seconds). */
+export async function trimExample(id: number, shotId: string, rowId: number, range: { in: number; out: number }): Promise<Detail> {
+  const { data } = await client.post<Detail>(`/api/screenplays/${id}/shots/${encodeURIComponent(shotId)}/example/${rowId}/trim`, range);
+  return data;
 }
 
-/** Start a mentor turn in the background (the writer's message, if any). */
-export async function startMentorTurn(id: number, shotId: string, message?: string): Promise<MentorJob> {
-  const { data } = await client.post<{ job: MentorJob }>(`/api/screenplays/${id}/shots/${shotId}/mentor`, message ? { message } : {});
-  return data.job;
-}
-
-/** Mentor turns not yet applied to the screenplay. */
-export async function openMentorJobs(id: number): Promise<MentorJob[]> {
-  const { data } = await client.get<{ jobs: MentorJob[] }>(`/api/screenplays/${id}/mentor-jobs`);
-  return data.jobs;
-}
-
-export async function mentorJobApplied(id: number, jobId: number): Promise<void> {
-  await client.post(`/api/screenplays/${id}/mentor-jobs/${jobId}/applied`, {});
-}
-
-export interface ActiveFind {
-  id: number;
-  shot_id: string;
-  status: ShotFind['status'];
-  progress: string;
-  error: string | null;
-  count: number;
-}
-
-/** Photo searches running, or finished in the last few minutes. */
-export async function activeFinds(id: number): Promise<ActiveFind[]> {
-  const { data } = await client.get<{ finds: ActiveFind[] }>(`/api/screenplays/${id}/finds/active`);
-  return data.finds;
+/** Make the shot's frame from its example and current values. */
+export async function generateShot(id: number, shotId: string): Promise<Detail & { added: number }> {
+  const { data } = await client.post<Detail & { added: number }>(`/api/screenplays/${id}/shots/${encodeURIComponent(shotId)}/generate`);
+  return data;
 }
 
 // ── film agents ──────────────────────────────────────────────────────────────
