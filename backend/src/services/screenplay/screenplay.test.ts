@@ -549,6 +549,65 @@ test('a drawn frame with a camera move is animated once its job finishes', async
   });
 });
 
+test('ShotVL checks a finished clip: shown only when it reads the new values, rendered again when not, failed after 3 tries', async () => {
+  await withExampleDeps(async () => {
+    const { sp, version } = await withExample();
+    const d = store.getScreenplay(sp.id)!.doc;
+    d.shots[0].setup = { ...READ, movement: 'Arc' };
+    store.saveScreenplay(sp.id, version, { doc: d });
+    examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
+    const clipRow = () => store.listMedia(sp.id, 'clip').filter((r) => r.target === 'sh1' && r.status !== 'superseded').pop()!;
+    const meta = () => examples.parseMeta<{ clip: import('./examples/examples').ClipMeta }>(clipRow())!.clip;
+    assert.deepEqual(meta().expect, { movement: 'Arc' });
+    const { saveMedia } = require('../mediaStore') as typeof import('../mediaStore');
+    const finish = () => {
+      const out = saveMedia({ userId: 1, type: 'video', bytes: Buffer.from('v'), mime: 'video/mp4' });
+      db.prepare("UPDATE jobs SET status = 'succeeded', result = ? WHERE id = ?").run(JSON.stringify({ media_ids: [out.id] }), clipRow().job_id);
+      render.syncJobs(sp.id);
+      return out.id;
+    };
+    let seenKey = -1;
+    examples.exampleDeps.videoStills = async () => ({ frames: [Buffer.from('a'), Buffer.from('b')], key: 1, width: 1280, height: 720, duration: 5 });
+    examples.exampleDeps.analyze = async (stills) => {
+      seenKey = stills.key;
+      return { ...READ, movement: 'Pan' };
+    };
+
+    // Read as a pan: rejected and rendered again, told what was wrong.
+    const firstJob = clipRow().job_id;
+    finish();
+    await until(() => meta().attempt === 2);
+    assert.equal(seenKey, 0, 'size and the rest are read where the shot starts');
+    assert.equal(clipRow().status, 'pending');
+    assert.notEqual(clipRow().job_id, firstJob);
+    assert.match(JSON.parse(jobs().find((j) => j.id === clipRow().job_id)!.params).prompt, /^camera movement: it must be arc, not pan\. The camera arcs/);
+    assert.deepEqual(meta().checks![0].wrong, [{ field: 'movement', want: 'Arc', got: 'Pan' }]);
+
+    // Read as an arc: shown.
+    examples.exampleDeps.analyze = async () => ({ ...READ, movement: 'Arc' });
+    const good = finish();
+    await until(() => clipRow().status !== 'pending');
+    assert.deepEqual([clipRow().status, clipRow().media_id], ['ready', good]);
+
+    // Three rejections in a row: failed, with what ShotVL saw.
+    const d2 = store.getScreenplay(sp.id)!.doc;
+    d2.shots[0].setup = { ...READ, movement: 'Crane', size: 'Close Up' };
+    store.saveScreenplay(sp.id, store.getScreenplay(sp.id)!.version, { doc: d2 });
+    const drawn = examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
+    const still = saveMedia({ userId: 1, type: 'image', bytes: Buffer.from('f'), mime: 'image/png' });
+    db.prepare("UPDATE jobs SET status = 'succeeded', result = ? WHERE id = ?").run(JSON.stringify({ media_ids: [still.id] }), drawn.job_id);
+    render.syncJobs(sp.id);
+    assert.deepEqual(meta().expect, { movement: 'Crane', size: 'Close Up' });
+    examples.exampleDeps.analyze = async () => ({ ...READ, movement: 'Crane' });
+    for (let i = 1; i <= examples.CLIP_ATTEMPTS; i++) {
+      finish();
+      await until(() => clipRow().status === 'failed' || meta().attempt === i + 1);
+    }
+    assert.equal(clipRow().status, 'failed');
+    assert.match(clipRow().error!, /ShotVL rejected all 3 tries: shot size looked like medium, not close up/);
+  });
+});
+
 test('camera move prompts and what counts as moving', () => {
   assert.equal(examples.isMoving('Static'), false);
   assert.equal(examples.isMoving(undefined), false);

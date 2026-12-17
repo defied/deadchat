@@ -591,6 +591,12 @@ export interface GeneratedMeta {
 export interface ClipMeta {
   frame: number;
   movement: string;
+  /** What ShotVL must see in the clip. */
+  expect?: ShotSetup;
+  attempt?: number;
+  stage?: 'rendering' | 'checking';
+  /** ShotVL's rejections of earlier renders. */
+  checks?: Array<{ attempt: number; read: ShotSetup; wrong: Array<{ field: SetupField; want: string; got?: string }> }>;
 }
 export const clipMeta = (m: ScreenplayMedia | undefined | null) => parseMeta<{ clip?: ClipMeta }>(m)?.clip ?? null;
 

@@ -15,7 +15,7 @@ import { asString, llmJson } from './llm';
 import { agentParts, agentPrompt, defineAgent } from './agents';
 import { castingPrompt, characterPrompt, propPrompt, hashOf, planMusic } from './prompts';
 import * as store from './store';
-import { startClip } from './examples/examples';
+import { clipRendered, startClip } from './examples/examples';
 import type { Character, Prop, Screenplay, ScreenplayMedia, Shot } from './types';
 
 export const STABLE_MS = 6000;
@@ -48,7 +48,11 @@ export function syncJobs(screenplayId: number): void {
       } catch {
         /* ignore */
       }
-      if (mediaId) {
+      if (mediaId && row.role === 'clip') {
+        // ShotVL checks a clip before it's shown (and may send it back for another render).
+        const sp = store.getScreenplay(screenplayId);
+        if (sp) clipRendered(sp, row, mediaId);
+      } else if (mediaId) {
         store.updateMedia(row.id, { status: 'ready', media_id: mediaId, error: null });
         // A frame made for a camera move is animated next.
         if (row.role === 'frame') {
