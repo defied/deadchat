@@ -1,5 +1,5 @@
-// One screenplay: Script (with the shot rail), Characters, Set plan and
-// References tabs, sharing one autosaved document.
+// One screenplay: Script (with the shot panel), Characters, Props,
+// References, Sound, Pitch and Film agents tabs, sharing one autosaved document.
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -17,19 +17,15 @@ import {
   Keyboard,
   LogOut,
   Share2,
-  LayoutGrid,
   Loader2,
   Package,
   Bot,
-  Pause,
-  Play,
   Presentation,
   Redo2,
   Settings,
   Trash2,
   Undo2,
   Users,
-  Zap,
 } from 'lucide-react';
 import * as api from '../api/screenplays';
 import { getCatalog } from '../api/generate';
@@ -39,8 +35,6 @@ import { ScriptEditor, type EditorApi } from '../components/screenplay/ScriptEdi
 import { CharactersTab } from '../components/screenplay/CharactersTab';
 import { PropsTab } from '../components/screenplay/PropsTab';
 import { FilmAgentsTab } from '../components/screenplay/FilmAgentsTab';
-import { BackgroundProvider } from '../components/screenplay/background';
-import { SetPlan } from '../components/screenplay/SetPlan';
 import { ReferencesTab } from '../components/screenplay/ReferencesTab';
 import { PitchTab } from '../components/screenplay/PitchTab';
 import { SoundTab } from '../components/screenplay/SoundTab';
@@ -76,10 +70,6 @@ export function ScreenplayPage() {
   const isOwner = (s.detail?.access ?? 'owner') === 'owner';
   const shareCount = s.detail?.shares?.length ?? 0;
   const onCurrentType = useCallback((t: ElementType | null) => setCurType(t), []);
-  const openPlan = useCallback(
-    (sceneId: string, shotId: string) => navigate(`/screenplays/${id}/plan?scene=${sceneId}&shot=${shotId}`),
-    [id, navigate],
-  );
 
   const rendering = useMemo(() => {
     const d = s.detail;
@@ -134,7 +124,6 @@ export function ScreenplayPage() {
     <ScreenplayActionsContext.Provider value={actions}>
     <ReadOnlyContext.Provider value={s.readOnly}>
     <CollabProvider screenplayId={id} tab={tab} canComment={!s.readOnly} onOpenTab={(t) => t !== tab && navigate(`/screenplays/${id}/${t}`)}>
-    <BackgroundProvider screenplayId={id} doc={doc} update={s.update} flush={s.flush} onOpenScript={() => tab !== 'script' && navigate(`/screenplays/${id}/script`)}>
     <div className="page sp-page-shell">
       <div className="sp-header">
         <Link to="/screenplays" className="icon-btn" title="All screenplays">
@@ -220,7 +209,6 @@ export function ScreenplayPage() {
           { to: `/screenplays/${id}/script`, label: 'Script', icon: <Clapperboard size={14} /> },
           { to: `/screenplays/${id}/characters`, label: 'Characters', icon: <Users size={14} /> },
           { to: `/screenplays/${id}/props`, label: 'Props', icon: <Package size={14} /> },
-          { to: `/screenplays/${id}/plan`, label: 'Set plan', icon: <LayoutGrid size={14} /> },
           { to: `/screenplays/${id}/references`, label: 'References', icon: <ImageIcon size={14} /> },
           { to: `/screenplays/${id}/sound`, label: 'Sound', icon: <AudioLines size={14} /> },
           { to: `/screenplays/${id}/pitch`, label: 'Pitch', icon: <Presentation size={14} /> },
@@ -247,22 +235,21 @@ export function ScreenplayPage() {
               className="btn btn-sm"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => {
-                if (!editor.current?.addShot()) setError('Highlight the part of the script the shot shows, then click Add shot (or the Shot button that appears by the highlight).');
+                if (!editor.current?.addShot()) setError('Highlight the part of the script the shot shows, then click Generate shot (or the button that appears by the highlight).');
                 else setError(null);
               }}
-              title="Make a storyboard shot of the highlighted script text"
+              title="Make a shot of the highlighted script text from an example image or video"
             >
-              <Clapperboard size={14} /> Add shot
+              <Clapperboard size={14} /> Generate shot
             </button>
             <button
               className="btn btn-sm"
-              disabled={!doc.shots.some((x) => !x.locked)}
-              title="Remove all shots (locked shots stay). Undo brings them back."
+              disabled={!doc.shots.length}
+              title="Remove all shots. Undo brings them back."
               onClick={() => {
-                const n = doc.shots.filter((x) => !x.locked).length;
-                const kept = doc.shots.length - n;
-                if (!window.confirm(`Clear ${n} shot${n === 1 ? '' : 's'}?${kept ? ` ${kept} locked shot${kept === 1 ? ' stays' : 's stay'}.` : ''} Undo brings them back.`)) return;
-                s.update((d) => ({ ...d, shots: d.shots.filter((x) => x.locked) }));
+                const n = doc.shots.length;
+                if (!window.confirm(`Clear ${n} shot${n === 1 ? '' : 's'}? Undo brings them back.`)) return;
+                s.update((d) => ({ ...d, shots: [] }));
               }}
             >
               <Eraser size={14} /> Clear shots
@@ -282,28 +269,6 @@ export function ScreenplayPage() {
                 <Loader2 size={12} className="spin" /> {rendering} rendering
               </span>
             )}
-            <button
-              className="btn btn-sm"
-              onClick={() => s.update((d) => ({ ...d, settings: { ...d.settings, paused: d.settings.paused ? undefined : true } }))}
-              title={doc.settings.paused ? 'Resume rendering frames and music' : 'Pause rendering while you write'}
-            >
-              {doc.settings.paused ? <Play size={14} /> : <Pause size={14} />} {doc.settings.paused ? 'Resume renders' : 'Pause renders'}
-            </button>
-            <button
-              className="btn btn-sm"
-              disabled={!!doc.settings.paused}
-              title="Redraw every out-of-date AI frame and music cue now. Shots without a frame stay empty: find a shot or draw it with AI."
-              onClick={async () => {
-                try {
-                  await s.flush();
-                  s.setDetail(await api.renderNow(id));
-                } catch (e) {
-                  setError(errorMessage(e));
-                }
-              }}
-            >
-              <Zap size={14} /> Update all
-            </button>
           </div>
           <ScriptEditor
             screenplayId={id}
@@ -314,27 +279,12 @@ export function ScreenplayPage() {
             redo={s.redo}
             onCurrentType={onCurrentType}
             apiRef={editor}
-            onOpenPlan={openPlan}
-            onRefreshShot={async (shotId) => {
-              await s.flush();
-              s.setDetail(await api.refreshShot(id, shotId));
-            }}
           />
         </>
       )}
       {tab === 'agents' && <FilmAgentsTab doc={doc} update={s.update} />}
       {tab === 'props' && <PropsTab screenplayId={id} doc={doc} detail={s.detail} update={s.update} flush={s.flush} setDetail={s.setDetail} />}
       {tab === 'characters' && <CharactersTab screenplayId={id} doc={doc} detail={s.detail} update={s.update} flush={s.flush} setDetail={s.setDetail} />}
-      {tab === 'plan' && (
-        <SetPlan
-          doc={doc}
-          detail={s.detail}
-          update={s.update}
-          sceneId={params.get('scene')}
-          focusShot={params.get('shot')}
-          onScene={(scene) => setParams({ scene }, { replace: true })}
-        />
-      )}
       {tab === 'sound' && <SoundTab key={params.get('scope') ?? ''} screenplayId={id} doc={doc} detail={s.detail} flush={s.flush} setDetail={s.setDetail} initialScope={params.get('scope')} />}
       {tab === 'pitch' && (
         <PitchTab
@@ -370,7 +320,6 @@ export function ScreenplayPage() {
       {helpOpen && <HelpModal onClose={() => setHelpOpen(false)} />}
       {sharing && s.detail && <ScreenplayShareDialog id={id} title={s.title} detail={s.detail} onChange={s.setDetail} onClose={() => setSharing(false)} />}
     </div>
-    </BackgroundProvider>
     </CollabProvider>
     </ReadOnlyContext.Provider>
     </ScreenplayActionsContext.Provider>
@@ -419,16 +368,6 @@ function SettingsModal({
             <option value="4:3">4:3 Academy</option>
             <option value="1:1">1:1</option>
             <option value="9:16">9:16 vertical</option>
-          </select>
-        </Field>
-        <Field label="Lens kit" hint="The glass every shot uses unless a shot picks its own.">
-          <select value={doc.settings.lensType ?? ''} onChange={(e) => set({ lensType: e.target.value || undefined }, 'lensType')}>
-            <option value="">Not specified</option>
-            {api.LENS_TYPES.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.label}
-              </option>
-            ))}
           </select>
         </Field>
       </div>

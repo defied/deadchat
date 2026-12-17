@@ -278,7 +278,7 @@ function PhotoLibrariesSection({
         {row('Pexels API key', settings.pexelsSet, pexels, setPexels, 'pexelsKey', 'Pexels')}
         {row('Unsplash Access Key', settings.unsplashSet, unsplash, setUnsplash, 'unsplashKey', 'Unsplash')}
         <div className="opt-row" style={{ alignItems: 'flex-end' }}>
-          <Field label="Screenplay model (Ollama)" hint="Runs the screenplay tools: shot summaries, the shot mentor, photo searches and photo checks. Needs vision. Empty = the active chat model.">
+          <Field label="Screenplay model (Ollama)" hint="Runs the screenplay tools: casting, prop photo searches and spotting the people and objects in a shot example. Needs vision. Empty = the active chat model.">
             <input value={spModel} onChange={(e) => setSpModel(e.target.value)} placeholder="e.g. qwen3.8:27b" autoComplete="off" />
           </Field>
           <div style={{ display: 'flex', gap: 8, paddingBottom: 2 }}>
@@ -288,7 +288,7 @@ function PhotoLibrariesSection({
           </div>
         </div>
         <div className="opt-row" style={{ alignItems: 'flex-end' }}>
-          <Field label="Cinematography model (Ollama)" hint="Checks each found photo's shot size, framing and camera angle against the shot type, e.g. ShotVL. Leave empty to skip.">
+          <Field label="Cinematography model (Ollama)" hint="Reads a shot example's size, framing, angle, lens, light, composition and movement, e.g. ShotVL. Needed for Generate shot.">
             <input value={shotModel} onChange={(e) => setShotModel(e.target.value)} placeholder="e.g. shotvl:7b" autoComplete="off" />
           </Field>
           <div style={{ display: 'flex', gap: 8, paddingBottom: 2 }}>

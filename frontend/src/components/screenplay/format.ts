@@ -452,7 +452,7 @@ const USER_FIELDS: Array<keyof Character> = ['species', 'age', 'gender', 'role',
  * which isn't finished yet. Returns null when nothing changes.
  */
 export function syncPlaceholders(
-  doc: Pick<ScreenplayDoc, 'elements' | 'characters' | 'plans'>,
+  doc: Pick<ScreenplayDoc, 'elements' | 'characters'>,
   editingId: string | null,
   hasPhotos: (characterId: string) => boolean = () => false,
 ): Character[] | null {
@@ -465,13 +465,11 @@ export function syncPlaceholders(
     );
   const all = cues(null);
   const settled = cues(editingId);
-  const planned = new Set(Object.values(doc.plans ?? {}).flatMap((p) => p.items.filter((i) => i.kind === 'character').map((i) => i.ref)));
   const keep = doc.characters.filter(
     (c) =>
       !c.placeholder ||
       [...all].some((n) => answersTo(c, n)) ||
       USER_FIELDS.some((f) => c[f] !== undefined && c[f] !== '') ||
-      planned.has(c.id) ||
       hasPhotos(c.id),
   );
   const fresh = [...settled]

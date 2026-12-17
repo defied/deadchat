@@ -52,7 +52,7 @@ const COLORS = ['#f97316', '#22c55e', '#3b82f6', '#e879f9', '#eab308', '#14b8a6'
 export const colorFor = (userId: number) => COLORS[Math.abs(userId) % COLORS.length];
 
 const TAB_LABEL: Record<string, string> = {
-  script: 'Script', characters: 'Characters', props: 'Props', plan: 'Set plan', references: 'References', sound: 'Sound', pitch: 'Pitch', agents: 'Film agents',
+  script: 'Script', characters: 'Characters', props: 'Props', references: 'References', sound: 'Sound', pitch: 'Pitch', agents: 'Film agents',
 };
 
 const esc = (s: string) => (typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(s) : s.replace(/["\\]/g, '\\$&'));

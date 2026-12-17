@@ -43,19 +43,3 @@ export function typeFromSetup(s: ShotSetup | undefined): string | undefined {
   const parts = [s.framing && s.framing !== 'Single' ? s.framing : '', s.size ?? '', s.angle && s.angle !== 'Eye level' ? s.angle : ''].filter(Boolean);
   return parts.length ? parts.join(', ') : undefined;
 }
-
-/** Plain words for the image model, from the setup (everything but movement, which a still can't show). */
-export function setupPhrases(s: ShotSetup | undefined): string[] {
-  if (!s) return [];
-  const lens: Record<string, string> = {
-    'Ultra wide / fisheye': 'ultra-wide lens, exaggerated perspective',
-    Wide: 'wide-angle lens, deep focus',
-    Medium: 'normal lens, natural perspective',
-    'Long lens / telephoto': 'telephoto lens, compressed background, shallow depth of field',
-  };
-  return [
-    s.lens ? lens[s.lens] : '',
-    s.lightType || s.lightCondition ? `Lighting: ${[s.lightType, s.lightCondition].filter(Boolean).join(', ').toLowerCase()}` : '',
-    s.composition ? `Composition: ${s.composition.toLowerCase()}` : '',
-  ].filter(Boolean);
-}

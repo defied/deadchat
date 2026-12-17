@@ -6,7 +6,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Clapperboard, MessageSquarePlus } from 'lucide-react';
 import type { Character, Detail, ElementType, ScreenplayDoc, ScriptElement, Shot } from '../../api/screenplays';
-import { summarizeShot } from '../../api/screenplays';
 import {
   ELEMENTS,
   ENTER_NEXT,
@@ -27,7 +26,7 @@ import {
   syncPlaceholders,
   titleCase,
 } from './format';
-import { ShotRail } from './ShotRail';
+import { ShotPanel } from './ShotPanel';
 import { useReadOnly } from './access';
 import { moveCaret } from './merge';
 import { useCollab } from './collab';
@@ -42,9 +41,6 @@ interface Props {
   onCurrentType: (t: ElementType | null) => void;
   /** Imperative hooks for the toolbar. */
   apiRef: React.MutableRefObject<EditorApi | null>;
-  onOpenPlan: (sceneId: string, shotId: string) => void;
-  /** Save, then apply this shot's changes and render it now. */
-  onRefreshShot: (shotId: string) => Promise<void>;
 }
 
 export interface EditorApi {
@@ -65,6 +61,7 @@ const Row = memo(function Row({
   hasShot,
   lit,
   onHover,
+  onOpenShot,
   onText,
   onKey,
   onFocus,
@@ -77,9 +74,10 @@ const Row = memo(function Row({
   newPage: boolean;
   sceneNo?: number;
   hasShot: boolean;
-  /** Part of the shot being hovered (here or in the rail). */
+  /** Part of the shot being hovered or open. */
   lit: boolean;
   onHover: (elementId: string | null) => void;
+  onOpenShot: (elementId: string) => void;
   onText: (index: number, text: string, caret: number) => void;
   onKey: (e: KeyboardEvent<HTMLTextAreaElement>, index: number) => void;
   onFocus: (index: number) => void;
@@ -143,7 +141,11 @@ const Row = memo(function Row({
           }}
           onBlur={(e) => onSelectText(index, e.currentTarget)}
         />
-        {hasShot && <Clapperboard size={11} className="sp-row-shotmark" aria-hidden />}
+        {hasShot && (
+          <button className="sp-row-shotmark" onClick={() => onOpenShot(el.id)} title="Open this line’s shot" aria-label="Open this line’s shot">
+            <Clapperboard size={11} />
+          </button>
+        )}
       </div>
     </>
   );
@@ -228,7 +230,7 @@ function suggestions(doc: ScriptElement[], index: number, characters: Character[
 
 // ── editor ───────────────────────────────────────────────────────────────────
 
-export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, onCurrentType, apiRef, onOpenPlan, onRefreshShot }: Props) {
+export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, apiRef }: Props) {
   const nodes = useRef(new Map<string, HTMLTextAreaElement>());
   const pendingFocus = useRef<{ id: string; pos: number | 'end' } | null>(null);
   const [current, setCurrent] = useState<number>(0);
@@ -244,9 +246,11 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
   const scenes = useMemo(() => sceneNumbers(els), [els]);
   const anchored = useMemo(() => new Set(doc.shots.map((s) => s.anchorId)), [doc.shots]);
   const blocks = useMemo(() => shotBlocks(doc), [doc]);
-  // The shot under the pointer, from either side: its script block and card light up together.
+  // The shot under the pointer lights up its script block; so does the open shot.
   const [hoverShot, setHoverShot] = useState<string | null>(null);
+  const [openShot, setOpenShot] = useState<string | null>(null);
   const onHoverRow = useCallback((elementId: string | null) => setHoverShot(elementId ? blocks.get(elementId) ?? null : null), [blocks]);
+  const onOpenShot = useCallback((elementId: string) => setOpenShot(blocks.get(elementId) ?? doc.shots.find((x) => x.anchorId === elementId)?.id ?? null), [blocks, doc.shots]);
 
   // Names that speak in the script get a placeholder profile in the Characters
   // tab once the cue is finished (or after a pause in typing it).
@@ -264,7 +268,7 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
       );
     }, editingCue ? 2500 : 600);
     return () => window.clearTimeout(t);
-  }, [els, doc.characters, doc.plans, editingCue, detail?.media.other, update]);
+  }, [els, doc.characters, editingCue, detail?.media.other, update]);
 
   const register = useCallback((id: string, n: HTMLTextAreaElement | null) => {
     if (n) nodes.current.set(id, n);
@@ -361,26 +365,12 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
     const excerpt = el.text.slice(cur.start, cur.end).trim();
     if (!excerpt) return false;
     const id = newId('sh');
-    let heading = '';
-    for (let i = cur.index; i >= 0; i--) if (elsRef.current[i].type === 'scene') { heading = elsRef.current[i].text; break; }
     update((d) => ({ ...d, shots: sortShots([...d.shots, { id, anchorId: el.id, excerpt } as Shot], d.elements) }));
     setSel(null);
-    // Show the new shot: bring its card into view (it may be off to the side or below) and flash it.
-    window.setTimeout(() => {
-      const card = document.querySelector<HTMLElement>(`[data-shot-id="${id}"]`);
-      if (!card) return;
-      card.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
-      card.classList.add('sp-shot-new');
-      window.setTimeout(() => card.classList.remove('sp-shot-new'), 1800);
-    }, 120);
-    // Then set it up with the shot mentor.
-    window.setTimeout(() => window.dispatchEvent(new CustomEvent('sp-setup-shot', { detail: id })), 400);
-    // The agent writes what's in the shot; the writer can edit it.
-    void summarizeShot(screenplayId, heading, excerpt)
-      .then((summary) => update((d) => ({ ...d, shots: d.shots.map((s) => (s.id === id && !s.summary ? { ...s, summary } : s)) }), `shot:${id}:summary`))
-      .catch(() => update((d) => ({ ...d, shots: d.shots.map((s) => (s.id === id && !s.summary ? { ...s, summary: excerpt } : s)) }), `shot:${id}:summary`));
+    // The shot panel opens, asking for an example.
+    setOpenShot(id);
     return true;
-  }, [sel, update, screenplayId]);
+  }, [sel, update]);
 
   apiRef.current = {
     setType: (t) => setType(current, t),
@@ -550,8 +540,9 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
             newPage={i > 0 && pages[i] !== pages[i - 1]}
             sceneNo={scenes.get(el.id)}
             hasShot={anchored.has(el.id)}
-            lit={!!hoverShot && blocks.get(el.id) === hoverShot}
+            lit={(!!hoverShot && blocks.get(el.id) === hoverShot) || (!!openShot && blocks.get(el.id) === openShot)}
             onHover={onHoverRow}
+            onOpenShot={onOpenShot}
             onText={onText}
             onKey={onKey}
             onFocus={onFocus}
@@ -573,9 +564,9 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
               className="sp-shot-from-sel"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => addShotFromSelection()}
-              title="Make a storyboard shot of the highlighted text"
+              title="Make a shot of the highlighted text from an example image or video"
             >
-              <Clapperboard size={13} /> Shot from highlight
+              <Clapperboard size={13} /> Generate shot
             </button>
           </div>
         )}
@@ -601,19 +592,33 @@ export function ScriptEditor({ screenplayId, doc, detail, update, undo, redo, on
           </ul>
         )}
       </div>
-      <ShotRail
-        screenplayId={screenplayId}
-        doc={doc}
-        detail={detail}
-        update={update}
-        nodes={nodes}
-        pageRef={pageRef}
-        onOpenPlan={onOpenPlan}
-        onFocusAnchor={(id) => focusEl(id, 'end')}
-        onRefresh={onRefreshShot}
-        hoverShot={hoverShot}
-        onHoverShot={setHoverShot}
-      />
+      {(() => {
+        const i = openShot ? doc.shots.findIndex((x) => x.id === openShot) : -1;
+        if (i < 0) {
+          return (
+            <div className="sp-shotpanel-empty">
+              <Clapperboard size={28} aria-hidden />
+              <b>{doc.shots.length ? 'Open a shot' : 'No shots yet'}</b>
+              <p>
+                Highlight a line in the script and choose <b>Generate shot</b>.{doc.shots.length ? ' The clapperboard beside a line opens its shot.' : ''}
+              </p>
+            </div>
+          );
+        }
+        const shot = doc.shots[i];
+        return (
+          <ShotPanel
+            key={shot.id}
+            doc={doc}
+            detail={detail}
+            shot={shot}
+            number={i + 1}
+            update={update}
+            onClose={() => setOpenShot(null)}
+            onFocusAnchor={() => focusEl(shot.anchorId, 'end')}
+          />
+        );
+      })()}
     </div>
   );
 }

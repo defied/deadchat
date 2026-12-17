@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import { Bot, ChevronDown, ChevronRight, Eye, Loader2, RotateCcw } from 'lucide-react';
 import * as api from '../../api/screenplays';
 import type { FilmAgent, ScreenplayDoc } from '../../api/screenplays';
-import { msg } from './ShotFinder';
+import { msg } from './finds';
 import { commentable } from './access';
 
 export function FilmAgentsTab({ doc, update }: { doc: ScreenplayDoc; update: (fn: (d: ScreenplayDoc) => ScreenplayDoc, group?: string) => void }) {
@@ -14,7 +14,7 @@ export function FilmAgentsTab({ doc, update }: { doc: ScreenplayDoc; update: (fn
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     // In the order you meet them while working.
-    const order = ['summarizer', 'mentor', 'researcher', 'checklist', 'checker', 'adjuster', 'casting', 'describer', 'sound'];
+    const order = ['spotter', 'researcher', 'checklist', 'checker', 'adjuster', 'casting', 'describer', 'sound'];
     const rank = (id: string) => (order.indexOf(id) + 1 || 99);
     api.listFilmAgents().then((a) => setAgents([...a].sort((x, y) => rank(x.id) - rank(y.id))), (e) => setError(msg(e)));
   }, []);

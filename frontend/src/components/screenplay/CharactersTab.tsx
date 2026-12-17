@@ -118,7 +118,6 @@ export function CharactersTab({ screenplayId, doc, detail, update, flush, setDet
               update((d) => ({
                 ...d,
                 characters: d.characters.filter((x) => x.id !== c.id),
-                plans: Object.fromEntries(Object.entries(d.plans).map(([k, p]) => [k, { items: p.items.filter((it) => !(it.kind === 'character' && it.ref === c.id)) }])),
               }));
               setSelected(null);
             }}

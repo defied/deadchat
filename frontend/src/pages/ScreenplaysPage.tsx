@@ -59,7 +59,7 @@ export function ScreenplaysPage() {
       const text = await f.text();
       const parsed = /\.fdx$/i.test(f.name) ? parseFdx(text) : parseFountain(text);
       const title = parsed.titlePage.title?.split('\n')[0] || f.name.replace(/\.(fountain|spmd|txt|fdx)$/i, '');
-      const doc: ScreenplayDoc = { elements: parsed.elements, shots: [], characters: [], plans: {}, settings: { ratio: '21:9' }, titlePage: parsed.titlePage };
+      const doc: ScreenplayDoc = { elements: parsed.elements, shots: [], characters: [], settings: { ratio: '21:9' }, titlePage: parsed.titlePage };
       const s = await api.createScreenplay(title, doc);
       navigate(`/screenplays/${s.id}/script`);
     } catch (e) {

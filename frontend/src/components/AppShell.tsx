@@ -42,7 +42,7 @@ const GROUPS: Array<{ label: string; items: NavDef[]; admin?: boolean }> = [
       { tab: 'generate', to: '/generate', label: 'Generate', icon: <Image size={17} />, hint: 'Images and video with ComfyUI' },
       { tab: 'studio', to: '/studio', label: 'Studio', icon: <Clapperboard size={17} />, hint: 'Characters: portraits and voices' },
       { tab: 'social', to: '/social', label: 'Social Media', icon: <Megaphone size={17} />, hint: 'AI influencers: personas, portfolios and posting' },
-      { tab: 'screenplays', to: '/screenplays', label: 'Screenplay', icon: <ScrollText size={17} />, hint: 'Write scripts; storyboard shots, characters, set plans' },
+      { tab: 'screenplays', to: '/screenplays', label: 'Screenplay', icon: <ScrollText size={17} />, hint: 'Write scripts; generate shots from examples, characters, props' },
       { tab: 'cases', to: '/cases', label: 'Medical cases', icon: <Stethoscope size={17} />, hint: 'Case evidence (DICOM, cine, labs, reports) and presenting' },
     ],
   },
