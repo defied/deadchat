@@ -427,6 +427,7 @@ export function ModelsPanel() {
                 disabled={pulling}
                 title="Which Ollama server downloads and stores the model"
                 style={{
+                  flex: '0 0 auto', width: 'auto', maxWidth: 260,
                   padding: '10px 12px', background: 'var(--color-surface-light)',
                   border: '1px solid var(--color-border)', borderRadius: 'var(--radius)',
                   color: 'var(--color-text)', fontSize: 13,
@@ -444,7 +445,7 @@ export function ModelsPanel() {
               onChange={(e) => setPullName(e.target.value)}
               placeholder="e.g. llama3, gemma4, hf.co/user/repo-GGUF:Q4_K_M"
               disabled={pulling}
-              style={{ flex: 1 }}
+              style={{ flex: 1, minWidth: 0 }}
               onKeyDown={(e) => e.key === 'Enter' && handlePull()}
             />
             <button onClick={handlePull} disabled={pulling || !pullName.trim() || pullBackendOffline} style={{
