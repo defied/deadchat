@@ -39,6 +39,8 @@ export interface Shot {
   setup?: ShotSetup;
   /** Put the film's own cast and props in place of who and what is in the example. */
   swap?: ShotSwap;
+  /** Which image the shot uses, once the writer picks: the example as it is, or the generated frame. */
+  pick?: 'example' | 'generated';
   /** Duration in seconds. */
   seconds?: number;
   /** Music cue for this shot ("sparse piano, melancholy, slow"): the Sound tab's. */
@@ -180,7 +182,7 @@ export interface Screenplay {
   updatedAt: string;
 }
 
-export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example';
+export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example' | 'clip';
 export type MediaStatus = 'pending' | 'ready' | 'failed' | 'superseded';
 
 export interface ScreenplayMedia {

@@ -11,7 +11,7 @@ import * as assetPipeline from '../assetPipeline';
 import { getMediaModel, buildGraph, resolveParams, ratioFromSize, type MediaModel, type Ratio } from './catalog';
 import { runCloudflare } from './cloudflare';
 import { runGraph, uploadInputImage, type RunOutput } from './runner';
-import { enhancePrompt, verifyImage, correctPrompt, type Verdict } from './enhance';
+import { enhancePrompt, verifyImage, verifyLikeness, correctPrompt, type Verdict } from './enhance';
 import { getMediaSettings } from './settings';
 import type { Job } from '../../types/models';
 
@@ -37,6 +37,11 @@ export interface CatalogJobParams {
   imageMediaId?: number;
   /** Reference images (media ids) for models that take several (maxRefs). */
   refMediaIds?: number[];
+  /**
+   * People who must look exactly like their photos (media ids). With verifyAttempts > 1
+   * each attempt is checked for likeness against the photos instead of against the prompt.
+   */
+  likeness?: Array<{ name: string; mediaIds: number[] }>;
 }
 
 /** Map legacy {model,width,height,steps,frames,fps} job params onto the catalog. */
@@ -58,6 +63,17 @@ export function normalizeParams(kind: 'image' | 'video' | 'audio', raw: Record<s
     duration: raw.frames ? Number(raw.frames) / fps : undefined,
     enhance: settings.enhanceByDefault,
   };
+}
+
+/** The likeness photos as base64, for the vision check. */
+function likenessPhotos(people: NonNullable<CatalogJobParams['likeness']>): Array<{ name: string; images: string[] }> {
+  return people.map((x) => ({
+    name: x.name,
+    images: x.mediaIds
+      .map((id) => getMedia(id))
+      .filter((m): m is NonNullable<typeof m> => !!m && m.type === 'image')
+      .map((m) => fs.readFileSync(getMediaPath(m.filename)).toString('base64')),
+  }));
 }
 
 /** Images that keep the hard rules always beat ones that don't, then score decides. */
@@ -171,7 +187,9 @@ async function runCatalogJob(job: Job, raw: Record<string, unknown>): Promise<vo
       stage(`Checking the result (${i + 1}/${attempts})`);
       if (model.backend === 'local') await freeMemory(); // let the vision LLM load
       try {
-        verdict = await verifyImage(p.prompt, outputs[0].bytes.toString('base64'), p.verifyRules, p.verifyAllowed);
+        verdict = p.likeness?.length
+          ? await verifyLikeness(outputs[0].bytes.toString('base64'), likenessPhotos(p.likeness))
+          : await verifyImage(p.prompt, outputs[0].bytes.toString('base64'), p.verifyRules, p.verifyAllowed);
       } catch (e) {
         if (p.requireVerified) throw new Error(`The image couldn't be checked against the content rules: ${(e as Error).message}`);
         console.warn(`[media] verification skipped: ${(e as Error).message}`);
@@ -181,6 +199,11 @@ async function runCatalogJob(job: Job, raw: Record<string, unknown>): Promise<vo
     if (!best || (verdict && (!best.verdict || rank(verdict) > rank(best.verdict)))) best = { outputs, verdict, prompt, seed };
     if (!verdict || verdict.pass || i === attempts - 1) break;
 
+    if (p.likeness?.length) {
+      // Keep the edit prompt (its "image N" references) and name what was off; a new seed does the rest.
+      prompt = `${prompt.replace(/\s*Match the photos exactly: [\s\S]*$/, '')} Match the photos exactly: ${verdict.issues.join('; ')}`;
+      continue;
+    }
     stage('Fixing the prompt');
     try {
       prompt = await correctPrompt(p.prompt, prompt, verdict.issues, model, p.verifyRules);

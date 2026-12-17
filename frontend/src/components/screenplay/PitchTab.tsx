@@ -97,8 +97,13 @@ export function PitchTab({ screenplayId, title, doc, detail, update, flush, setD
 
 // ── rip reel ─────────────────────────────────────────────────────────────────
 
-/** A shot's picture: its latest ready frame (generated, or a copy of the example). */
-export function frameOf(shotId: string, _doc: ScreenplayDoc | undefined, detail?: Detail): number | null {
+/** A shot's picture: the example itself when the writer picked it, else its latest ready frame. */
+export function frameOf(shotId: string, doc: ScreenplayDoc | undefined, detail?: Detail): number | null {
+  const shot = doc?.shots.find((s) => s.id === shotId);
+  if (shot?.pick === 'example' && shot.example) {
+    const key = api.exampleMeta(detail?.media.other.find((m) => m.id === shot.example))?.key;
+    if (key) return key;
+  }
   return detail?.media.lastReady[`frame:${shotId}`]?.media_id ?? null;
 }
 

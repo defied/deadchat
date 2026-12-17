@@ -22,6 +22,11 @@ import { imageStills, videoStills, type Stills } from './frames';
 
 export const EXAMPLE_MODEL = 'flux2-dev';
 const NEGATIVE = 'text, subtitles, captions, watermark, logo, signature, deformed hands, extra limbs, duplicate person, clones';
+/** Image-to-video for camera moves: the best local motion model, then the fast one. */
+export const CLIP_MODELS = ['wan22-14b-i2v', 'wan22-5b'];
+const CLIP_NEGATIVE = 'static image, frozen frame, morphing, face changing, flicker, jump cut, text, watermark, extra limbs, distorted face';
+/** Photos of one character given to FLUX.2, so it gets the face from more than one angle. */
+const PHOTOS_PER_PERSON = 2;
 const IMAGE_MIME = /^image\/(png|jpe?g|webp|gif)$/;
 const VIDEO_MIME = /^video\/(mp4|webm|quicktime)$/;
 
@@ -62,6 +67,15 @@ export interface GeneratedMeta {
   changes: Array<{ field: SetupField; from?: string; to: string }>;
   /** People and objects replaced: detected label → character / prop id. */
   swaps: Array<{ from: string; kind: 'character' | 'prop'; id: string; name: string }>;
+  /** The camera movement to animate the frame with, once it's ready (a 'clip' row). */
+  motion?: string;
+}
+
+/** What a clip keeps in its meta. */
+export interface ClipMeta {
+  /** The frame row it animates. */
+  frame: number;
+  movement: string;
 }
 
 export function parseMeta<T>(row: Pick<ScreenplayMedia, 'meta'> | null | undefined): T | null {
@@ -270,6 +284,8 @@ export interface PromptSwap {
   look?: string;
   /** Its reference image number (image 2, 3…), when it has a photo. */
   image?: number;
+  /** All its reference image numbers, when it has several photos (people). */
+  images?: number[];
 }
 
 /** The edit prompt: keep image 1, change only what the writer changed. */
@@ -289,7 +305,13 @@ export function examplePrompt(o: { changes: GeneratedMeta['changes']; people: Pr
     lines.push('Keep the camera position, framing, angle, lens and light exactly as in image 1');
   }
   for (const p of o.people) {
-    lines.push(`The ${p.from} becomes ${p.name}${p.image ? `, who looks exactly like the person in image ${p.image}` : ''}${p.look ? ` (${p.look})` : ''}, in the same place and pose`);
+    const imgs = p.images?.length ? p.images : p.image ? [p.image] : [];
+    const where = imgs.length > 1 ? `images ${imgs.slice(0, -1).join(', ')} and ${imgs[imgs.length - 1]}` : `image ${imgs[0]}`;
+    lines.push(
+      imgs.length
+        ? `Replace the ${p.from} entirely with ${p.name}, the exact person shown in ${where}: the same face, facial features, eyes, nose, mouth, skin tone, hair colour, hairstyle, age and build, identical to ${where} and not a blend with the original person${p.look ? ` (${p.look})` : ''}. Only the pose, position and the light on them come from image 1`
+        : `The ${p.from} becomes ${p.name}${p.look ? ` (${p.look})` : ''}, in the same place and pose`,
+    );
   }
   for (const p of o.objects) {
     lines.push(`The ${p.from} becomes the ${p.name}${p.image ? `, exactly like the one in image ${p.image}` : ''}${p.look ? ` (${p.look})` : ''}`);
@@ -297,6 +319,36 @@ export function examplePrompt(o: { changes: GeneratedMeta['changes']; people: Pr
   lines.push(o.style?.trim() || 'Photorealistic, a still from a film');
   lines.push(`No text, captions or watermarks${o.people.length ? `; the names ${o.people.map((p) => `"${p.name}"`).join(', ')} are never written anywhere` : ''}`);
   return lines.join('. ').replace(/\.\./g, '.');
+}
+
+const MOTION_WORDS: Record<string, string> = {
+  Pan: 'The camera pans smoothly sideways from a fixed position',
+  Tilt: 'The camera tilts smoothly from a fixed position',
+  'Dolly in': 'The camera dollies slowly forward towards the subject',
+  'Dolly out': 'The camera dollies slowly back away from the subject',
+  Truck: 'The camera trucks sideways, tracking parallel to the subject',
+  Pedestal: 'The camera rises smoothly straight up on a pedestal move',
+  'Zoom in': 'The lens zooms slowly in on the subject; the camera stays in place',
+  'Zoom out': 'The lens zooms slowly out from the subject; the camera stays in place',
+  Handheld: 'Handheld camera with natural, subtle shake, following the subject',
+  Arc: 'The camera arcs in a smooth half circle around the subject, keeping them centred in frame as the background shifts behind them (orbit shot, parallax)',
+  Crane: 'The camera cranes up and over the scene in one smooth sweeping move',
+};
+
+/** Is this a camera movement a still can't show? */
+export function isMoving(movement?: string): movement is string {
+  return !!movement && movement !== 'Static';
+}
+
+/** The image-to-video prompt: the frame is the first frame; the camera does the move. */
+export function clipPrompt(movement: string, o: { people?: string[]; style?: string } = {}): string {
+  return [
+    `${MOTION_WORDS[movement] ?? `Camera movement: ${movement.toLowerCase()}`}`,
+    'One continuous cinematic shot that starts exactly on the given frame; the scene, light and people stay the same',
+    o.people?.length ? `${o.people.join(' and ')} keep${o.people.length === 1 ? 's' : ''} the same face and look throughout` : 'Faces stay the same throughout',
+    'Subtle natural motion in the scene, no cuts',
+    o.style?.trim() || 'Photorealistic film footage',
+  ].join('. ');
 }
 
 /** The model's ratio closest to the example's shape. */
@@ -318,6 +370,58 @@ function supersedeFrames(spId: number, shotId: string): void {
   }
 }
 
+function supersedeClips(spId: number, shotId: string): void {
+  for (const r of store.listMedia(spId, 'clip')) {
+    if (r.target !== shotId || r.status !== 'pending') continue;
+    if (r.job_id != null && getJob(r.job_id)?.status === 'queued') cancel(r.job_id);
+    store.setStatus(r.id, 'superseded', null);
+  }
+}
+
+/**
+ * Animate a ready frame with the camera movement it was made for (image-to-video).
+ * Called when the frame is made as a copy, and when a drawn frame finishes.
+ * Does nothing for a frame without a movement, or one that already has its clip.
+ */
+export function startClip(sp: Screenplay, frame: ScreenplayMedia): ScreenplayMedia | null {
+  if (frame.role !== 'frame' || frame.status !== 'ready' || !frame.media_id) return null;
+  const gen = parseMeta<{ generated?: GeneratedMeta }>(frame)?.generated;
+  if (!gen || !isMoving(gen.motion)) return null;
+  if (store.listMedia(sp.id, 'clip').some((r) => parseMeta<{ clip?: ClipMeta }>(r)?.clip?.frame === frame.id)) return null;
+  const model = CLIP_MODELS.map((id) => getMediaModel(id)).find((m): m is MediaModel => !!m && m.kind === 'video');
+  if (!model) {
+    const row = store.addMedia(sp.id, 'clip', frame.target, { status: 'failed', label: gen.motion });
+    store.updateMedia(row.id, { meta: JSON.stringify({ clip: { frame: frame.id, movement: gen.motion } }), error: 'No image-to-video model (Wan 2.2) is available to animate the shot' });
+    return store.getMedia(row.id) ?? row;
+  }
+  const shot = sp.doc.shots.find((s) => s.id === frame.target);
+  const ex = shot ? exampleOf(sp, shot) : null;
+  const exMeta = parseMeta<ExampleMeta>(ex) ?? {};
+  const range = model.durations ?? { min: 2, max: 5, default: 5 };
+  const seconds = Math.min(range.max, Math.max(range.min, Math.round(shot?.seconds ?? range.default)));
+  const prompt = clipPrompt(gen.motion, { people: gen.swaps.filter((s) => s.kind === 'character').map((s) => s.name), style: sp.doc.settings.style });
+  supersedeClips(sp.id, frame.target);
+  const jobId = enqueue(
+    'video',
+    {
+      catalogId: model.id,
+      prompt,
+      negative: CLIP_NEGATIVE,
+      ratio: nearestRatio(model, exMeta.width, exMeta.height),
+      seed: Math.floor(Math.random() * 2_147_483_647),
+      duration: seconds,
+      fast: !!model.hasFastMode,
+      enhance: false,
+      imageMediaId: frame.media_id,
+    },
+    { userId: sp.userId, heavy: true },
+  );
+  const clip: ClipMeta = { frame: frame.id, movement: gen.motion };
+  const row = store.addMedia(sp.id, 'clip', frame.target, { prompt, job_id: jobId, label: gen.motion });
+  store.updateMedia(row.id, { meta: JSON.stringify({ clip }) });
+  return { ...row, meta: JSON.stringify({ clip }) };
+}
+
 /** The shot's frame is the example as it is: a copy of its key still. */
 function copyFrame(sp: Screenplay, shotId: string, exampleRowId: number, analysis: ShotSetup): ScreenplayMedia {
   const meta = parseMeta<ExampleMeta>(store.getMedia(exampleRowId)) ?? {};
@@ -331,9 +435,11 @@ function copyFrame(sp: Screenplay, shotId: string, exampleRowId: number, analysi
   return { ...row, meta: JSON.stringify({ generated }) };
 }
 
-function mainPhoto(spId: number, role: 'character' | 'prop', target: string, primaryId?: number): ScreenplayMedia | null {
-  const rows = store.listMedia(spId, role).filter((r) => r.target === target && r.status === 'ready' && r.media_id);
-  return rows.find((r) => r.id === primaryId) ?? rows[rows.length - 1] ?? null;
+/** A character's or prop's photos, best first: the chosen one, then the newest. */
+function photosOf(spId: number, role: 'character' | 'prop', target: string, primaryId?: number): ScreenplayMedia[] {
+  const rows = store.listMedia(spId, role).filter((r) => r.target === target && r.status === 'ready' && r.media_id).reverse();
+  const primary = rows.find((r) => r.id === primaryId);
+  return primary ? [primary, ...rows.filter((r) => r !== primary)] : rows;
 }
 
 /**
@@ -350,35 +456,55 @@ export function generateFrame(sp: Screenplay, shotId: string): ScreenplayMedia {
   const setup = shot.setup ?? meta.analysis;
   const changes = changesFrom(meta.analysis, setup);
   const swaps = activeSwaps(shot, sp.doc.characters, sp.doc.props ?? [], meta.detected);
-  // Movement alone doesn't change a still.
+  // A camera move is made by animating the frame once it's ready. A video example
+  // left as it is already moves, so its copy isn't animated again.
+  const motion = isMoving(setup.movement) && !(meta.kind === 'video' && !changes.length && !swaps.length) ? setup.movement : undefined;
+  supersedeClips(sp.id, shotId);
+  // Movement alone doesn't change the frame: it's the example, then animated.
   if (!swaps.length && changes.every((c) => c.field === 'movement')) {
     const row = copyFrame(sp, shotId, ex.id, meta.analysis);
-    const generated: GeneratedMeta = { example: ex.id, setup, changes, swaps };
+    const generated: GeneratedMeta = { example: ex.id, setup, changes, swaps, ...(motion ? { motion } : {}) };
     store.updateMedia(row.id, { meta: JSON.stringify({ generated }) });
-    return { ...row, meta: JSON.stringify({ generated }) };
+    const ready = { ...row, meta: JSON.stringify({ generated }) };
+    startClip(store.getScreenplay(sp.id) ?? sp, ready);
+    return ready;
   }
   const model = getMediaModel(EXAMPLE_MODEL);
   if (!model) throw new Error('FLUX.2 [dev] is needed to draw from an example, and it isn’t available');
   const refs: number[] = [meta.key];
-  const photoFor = (s: GeneratedMeta['swaps'][number]) => {
-    if (refs.length >= (model.maxRefs ?? 1)) return undefined;
+  const max = model.maxRefs ?? 1;
+  // Everyone swapped gets their main photo first, then the room left goes to
+  // second photos of people (a likeness needs more than one look at a face).
+  const photos = new Map<string, ScreenplayMedia[]>();
+  for (const s of swaps) {
     const c = s.kind === 'character' ? sp.doc.characters.find((x) => x.id === s.id) : undefined;
     const p = s.kind === 'prop' ? (sp.doc.props ?? []).find((x) => x.id === s.id) : undefined;
-    const photo = mainPhoto(sp.id, s.kind, s.id, c?.primaryRefId ?? p?.primaryRefId);
-    if (!photo?.media_id) return undefined;
-    refs.push(photo.media_id);
-    return refs.length;
-  };
+    photos.set(`${s.kind}:${s.from}`, photosOf(sp.id, s.kind, s.id, c?.primaryRefId ?? p?.primaryRefId));
+  }
+  const given = new Map<string, number[]>();
+  for (let round = 0; round < PHOTOS_PER_PERSON; round++) {
+    for (const s of swaps) {
+      if (round > 0 && s.kind !== 'character') continue;
+      const photo = photos.get(`${s.kind}:${s.from}`)?.[round];
+      if (!photo?.media_id || refs.length >= max) continue;
+      refs.push(photo.media_id);
+      given.set(`${s.kind}:${s.from}`, [...(given.get(`${s.kind}:${s.from}`) ?? []), refs.length]);
+    }
+  }
+  const photoFor = (s: GeneratedMeta['swaps'][number]) => given.get(`${s.kind}:${s.from}`) ?? [];
+  const likeness: Array<{ name: string; mediaIds: number[] }> = [];
   const people: PromptSwap[] = [];
   const objects: PromptSwap[] = [];
   for (const s of swaps) {
     if (s.kind === 'character') {
       const c = sp.doc.characters.find((x) => x.id === s.id)!;
       const look = [c.appearance?.trim() || [c.age, c.gender, c.species || c.kind].filter(Boolean).join(' '), c.wardrobe?.trim() ? `wearing ${c.wardrobe.trim()}` : ''].filter(Boolean).join(', ');
-      people.push({ from: s.from, name: c.name, look: look || undefined, image: photoFor(s) });
+      const images = photoFor(s);
+      people.push({ from: s.from, name: c.name, look: look || undefined, image: images[0], images });
+      if (images.length) likeness.push({ name: c.name, mediaIds: images.map((n) => refs[n - 1]) });
     } else {
       const p = (sp.doc.props ?? []).find((x) => x.id === s.id)!;
-      objects.push({ from: s.from, name: p.name, look: p.description?.trim() || undefined, image: photoFor(s) });
+      objects.push({ from: s.from, name: p.name, look: p.description?.trim() || undefined, image: photoFor(s)[0] });
     }
   }
   const prompt = examplePrompt({ changes, people, objects, style: sp.doc.settings.style });
@@ -392,12 +518,14 @@ export function generateFrame(sp: Screenplay, shotId: string): ScreenplayMedia {
       ratio: nearestRatio(model, meta.width, meta.height),
       seed: Math.floor(Math.random() * 2_147_483_647),
       enhance: false,
-      verifyAttempts: 1,
+      // A swapped-in person is checked against their photos and drawn again (up to 3 tries) until it's them.
+      verifyAttempts: likeness.length ? 3 : 1,
+      ...(likeness.length ? { likeness } : {}),
       refMediaIds: refs,
     },
     { userId: sp.userId, heavy: true },
   );
-  const generated: GeneratedMeta = { example: ex.id, setup, changes, swaps };
+  const generated: GeneratedMeta = { example: ex.id, setup, changes, swaps, ...(motion ? { motion } : {}) };
   const row = store.addMedia(sp.id, 'frame', shotId, { prompt, job_id: jobId, label: 'Drawn from the example' });
   store.updateMedia(row.id, { meta: JSON.stringify({ generated }) });
   return { ...row, meta: JSON.stringify({ generated }) };
