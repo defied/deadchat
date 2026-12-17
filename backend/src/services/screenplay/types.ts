@@ -24,53 +24,33 @@ export interface ScriptElement {
   text: string;
 }
 
-/** A storyboard shot pinned to a script element (its "anchor"). */
+/**
+ * A shot pinned to a script element (its "anchor"): made from an example image
+ * or video, read by ShotVL, and changed by the writer from there.
+ */
 export interface Shot {
   id: string;
   anchorId: string;
-  /** e.g. "Wide establishing", "Close-up", "Over-the-shoulder". Rendering starts once this is set. */
-  type?: string;
-  /**
-   * The script text the writer highlighted for this shot. The shot covers
-   * exactly this (within its anchor line), nothing before or after.
-   */
+  /** The script text the writer highlighted for this shot (within its anchor line). */
   excerpt?: string;
-  /** What's in the shot, in a sentence: written by the agent from the excerpt, edited by the writer. */
-  summary?: string;
-  /** Photo search: the photo is for the place, angle and mood; it needn't have a person in it. */
-  peopleOptional?: boolean;
-  /** The shot list: size, framing, angle, lens, lighting, composition, movement (set by the writer, with the mentor). */
+  /** screenplay_media id of the shot's example (role 'example'). */
+  example?: number;
+  /** How the shot is made: starts as ShotVL's read of the example; the writer changes it. */
   setup?: ShotSetup;
-  /** The shot mentor's conversation about this shot. */
-  mentor?: MentorState;
+  /** Put the film's own cast and props in place of who and what is in the example. */
+  swap?: ShotSwap;
   /** Duration in seconds. */
   seconds?: number;
-  /** Lens in mm; falls back to the set-plan camera, then to the shot type. */
-  lens?: number;
-  /** Lens family (anamorphic, vintage prime…); falls back to the film's lens kit. */
-  lensType?: string;
-  /** Music cue for this shot ("sparse piano, melancholy, slow"). */
+  /** Music cue for this shot ("sparse piano, melancholy, slow"): the Sound tab's. */
   music?: string;
-  notes?: string;
-  /**
-   * Adjustment notes for fine-tuning the frame ("warmer light", "lower the
-   * camera", "no car in the background"). The AI applies the ones that are on
-   * to the image prompt; the script itself is never changed.
-   */
-  adjustments?: Adjustment[];
-  /** Bumped by "Re-roll" to get a different take of the same description. */
-  take?: number;
-  /** Keep the current frame and music: nothing re-renders, whatever changes. */
-  locked?: boolean;
-  /** Use this reference image (screenplay_media id) as the frame instead of rendering one. */
-  frameImage?: number;
 }
 
-export interface Adjustment {
-  id: string;
-  text: string;
-  /** Kept but not applied. */
-  off?: boolean;
+export interface ShotSwap {
+  on?: boolean;
+  /** A person in the example (ShotVL's label) → character id. */
+  people?: Record<string, string>;
+  /** An object in the example → prop id. */
+  objects?: Record<string, string>;
 }
 
 export type CharacterKind = 'human' | 'animal' | 'creature' | 'robot' | 'alien' | 'spirit' | 'other';
@@ -98,45 +78,11 @@ export interface Character {
   placeholder?: boolean;
 }
 
-export type PlanItemKind = 'character' | 'camera' | 'light' | 'prop';
-
-/** One object on a scene's top-down set plan. Units are metres; y grows downward (screen space). */
-export interface PlanItem {
-  id: string;
-  kind: PlanItemKind;
-  x: number;
-  y: number;
-  /** Facing direction in degrees: 0 = +x (east), 90 = +y (south / down the screen). */
-  rot: number;
-  /** character id (character) or shot id (camera). */
-  ref?: string;
-  label?: string;
-  /** camera: lens in mm. */
-  lens?: number;
-  /** camera: height. */
-  height?: 'ground' | 'low' | 'eye' | 'high' | 'overhead';
-  /** light: colour temperature. */
-  color?: 'warm' | 'neutral' | 'cool' | 'moonlight' | 'red' | 'green' | 'blue';
-  /** light: quality. */
-  quality?: 'soft' | 'hard';
-  /** light: practical (a lamp in shot) vs a film light. */
-  practical?: boolean;
-  /** prop: footprint in metres. */
-  w?: number;
-  h?: number;
-}
-
-export interface SetPlan {
-  items: PlanItem[];
-}
-
 export interface ScreenplaySettings {
   imageModel?: string;
   ratio?: '16:9' | '21:9' | '4:3' | '1:1' | '9:16';
   /** Visual style for every frame: "35mm film, muted teal and orange grade". */
   style?: string;
-  /** Default lens family for every shot: "spherical", "anamorphic"… */
-  lensType?: string;
   /** Pause rendering (the writer keeps working; nothing is queued). */
   paused?: boolean;
 }
@@ -176,8 +122,6 @@ export interface ScreenplayDoc {
   props?: Prop[];
   /** The writer's own instructions for film agents, by agent id (Film agents tab). */
   agentPrompts?: Record<string, string>;
-  /** Set plans keyed by scene-heading element id. */
-  plans: Record<string, SetPlan>;
   settings: ScreenplaySettings;
   /** Title page fields. */
   titlePage?: { title?: string; credit?: string; author?: string; source?: string; contact?: string; draftDate?: string };
@@ -236,7 +180,7 @@ export interface Screenplay {
   updatedAt: string;
 }
 
-export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop';
+export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example';
 export type MediaStatus = 'pending' | 'ready' | 'failed' | 'superseded';
 
 export interface ScreenplayMedia {
@@ -264,7 +208,6 @@ export function emptyDoc(): ScreenplayDoc {
     elements: [{ id: 'e1', type: 'scene', text: '' }],
     shots: [],
     characters: [],
-    plans: {},
     settings: { ratio: '21:9' },
   };
 }

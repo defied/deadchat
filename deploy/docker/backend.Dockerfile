@@ -6,6 +6,10 @@ RUN mkdir -p /data/uploads
 
 RUN apk add --no-cache python3 make g++
 
+# Shot examples: ffmpeg samples frames from video examples; yt-dlp fetches
+# clips from video pages (YouTube, Vimeo…) pasted as links.
+RUN apk add --no-cache ffmpeg yt-dlp
+
 COPY backend/package.json backend/package-lock.json* ./
 RUN npm install
 

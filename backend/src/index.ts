@@ -14,7 +14,7 @@ import { gpuHeld } from './services/screenplay/gpuGate';
 import { resumeAnalyses } from './services/cases/analysis';
 import { resumeHunts } from './services/screenplay/sounds/gatherer';
 import { resumeFinds } from './services/screenplay/finds/finder';
-import { resumeMentorJobs } from './services/screenplay/mentorJobs';
+import { resumeExamples } from './services/screenplay/examples/examples';
 import { startScheduler } from './services/scheduler';
 import { startInfluencerAutomation } from './services/influencers/automation';
 
@@ -57,7 +57,7 @@ server.listen(config.port, () => {
     resumeAnalyses();
     resumeHunts();
     resumeFinds();
-    resumeMentorJobs();
+    resumeExamples();
     startScheduler();
     startInfluencerAutomation();
   } else {

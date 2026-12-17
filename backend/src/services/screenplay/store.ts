@@ -23,7 +23,6 @@ function parseDoc(raw: string): ScreenplayDoc {
       elements: Array.isArray(d.elements) && d.elements.length ? d.elements : base.elements,
       shots: Array.isArray(d.shots) ? d.shots : [],
       characters: Array.isArray(d.characters) ? d.characters : [],
-      plans: d.plans && typeof d.plans === 'object' ? d.plans : {},
       settings: { ...base.settings, ...(d.settings ?? {}) },
     };
   } catch {

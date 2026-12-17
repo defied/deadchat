@@ -100,9 +100,8 @@ test('a hunt plans wants from the shot, searches both libraries, filters licence
       { id: 's1', type: 'scene', text: 'INT. LIGHTHOUSE - NIGHT' },
       { id: 'a1', type: 'action', text: 'Rain lashes the glass. A foghorn moans out at sea.' },
     ],
-    shots: [{ id: 'sh1', anchorId: 'a1', type: 'Wide' }],
+    shots: [{ id: 'sh1', anchorId: 'a1' }],
     characters: [],
-    plans: {},
     settings: { ratio: '16:9' },
   });
   const planned: Array<{ request: string; context: string }> = [];
@@ -202,9 +201,8 @@ test('scope text: a shot’s block, a scene, or the whole script', () => {
       { id: 's2', type: 'scene', text: 'INT. BAR - NIGHT' },
       { id: 'a2', type: 'action', text: 'Glasses clink.' },
     ],
-    shots: [{ id: 'sh1', anchorId: 'a2', type: 'Wide', music: 'slow blues' }],
+    shots: [{ id: 'sh1', anchorId: 'a2', music: 'slow blues' }],
     characters: [],
-    plans: {},
     settings: { ratio: '16:9' },
   });
   assert.deepEqual(g.scopeText(sp, 'sh1'), { label: 'Shot 1', text: 'INT. BAR - NIGHT\nGlasses clink.\nMusic cue: slow blues' });
