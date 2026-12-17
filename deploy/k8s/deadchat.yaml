@@ -93,7 +93,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/defied/deadchat-backend:c33cb09d184e
+          image: ghcr.io/defied/deadchat-backend:92b3ba9ea28d
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
@@ -165,7 +165,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/defied/deadchat-frontend:c33cb09d184e
+          image: ghcr.io/defied/deadchat-frontend:92b3ba9ea28d
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
