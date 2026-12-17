@@ -179,7 +179,7 @@ export interface ReelItem {
   caption?: string;
 }
 
-export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example';
+export type MediaRole = 'frame' | 'music' | 'character' | 'reference' | 'reel' | 'sound' | 'prop' | 'example' | 'clip';
 
 export interface ScreenplayMedia {
   id: number;
@@ -583,7 +583,16 @@ export interface GeneratedMeta {
   setup: ShotSetup;
   changes: Array<{ field: SetupField; from?: string; to: string }>;
   swaps: Array<{ from: string; kind: 'character' | 'prop'; id: string; name: string }>;
+  /** The camera move the frame is animated with (a 'clip' row). */
+  motion?: string;
 }
+
+/** A shot's clip: its frame animated with the camera move. */
+export interface ClipMeta {
+  frame: number;
+  movement: string;
+}
+export const clipMeta = (m: ScreenplayMedia | undefined | null) => parseMeta<{ clip?: ClipMeta }>(m)?.clip ?? null;
 
 function parseMeta<T>(m: ScreenplayMedia | undefined | null): T | null {
   if (!m?.meta) return null;

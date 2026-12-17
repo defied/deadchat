@@ -472,17 +472,27 @@ test('generating with untouched values copies the example; changed values draw f
     assert.equal(same.status, 'ready');
     assert.equal(jobs().length, before, 'nothing to draw');
 
-    // Movement alone can't change a still.
+    // Movement alone doesn't change the frame: it's the example, animated with the move.
     const d = store.getScreenplay(sp.id)!.doc;
-    d.shots[0].setup = { ...READ, movement: 'Dolly in' };
+    d.shots[0].setup = { ...READ, movement: 'Arc' };
     let v = store.saveScreenplay(sp.id, version, { doc: d }).version;
-    assert.equal(examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1').status, 'ready');
-    assert.equal(jobs().length, before);
+    const moving = examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
+    assert.equal(moving.status, 'ready');
+    assert.equal(jobs().length, before + 1, 'one image-to-video job');
+    const clipJob = JSON.parse(jobs()[jobs().length - 1].params);
+    assert.deepEqual([clipJob.catalogId, clipJob.imageMediaId], ['wan22-14b-i2v', moving.media_id]);
+    assert.match(clipJob.prompt, /^The camera arcs in a smooth half circle around the subject/);
+    const clips = store.listMedia(sp.id, 'clip').filter((r) => r.target === 'sh1');
+    assert.deepEqual(clips.map((r) => [r.status, r.label]), [['pending', 'Arc']]);
+    assert.equal(examples.parseMeta<{ clip: import('./examples/examples').ClipMeta }>(clips[0])!.clip.frame, moving.id);
+    // The same frame isn't animated twice.
+    assert.equal(examples.startClip(store.getScreenplay(sp.id)!, moving), null);
 
     d.shots[0].setup = { ...READ, size: 'Close Up', angle: 'Low angle' };
     v = store.saveScreenplay(sp.id, v, { doc: d }).version;
     const drawn = examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
     assert.equal(drawn.status, 'pending');
+    assert.equal(store.listMedia(sp.id, 'clip').filter((r) => r.status === 'pending').length, 0, 'no move: the old clip is dropped');
     const job = jobs()[jobs().length - 1];
     const params = JSON.parse(job.params);
     const key = examples.parseMeta<import('./examples/examples').ExampleMeta>(store.getMedia(rowId))!.key;
@@ -493,20 +503,58 @@ test('generating with untouched values copies the example; changed values draw f
     assert.deepEqual(gen.changes.map((c) => c.field), ['size', 'angle']);
 
     // Swapping in the cast: Jane's photo becomes image 2; a swap for someone not in the example is ignored.
-    const photo = (require('../mediaStore') as typeof import('../mediaStore')).saveMedia({ userId: 1, type: 'image', bytes: Buffer.from('x'), mime: 'image/png' });
+    const { saveMedia } = require('../mediaStore') as typeof import('../mediaStore');
+    const photo = saveMedia({ userId: 1, type: 'image', bytes: Buffer.from('x'), mime: 'image/png' });
+    const photo2 = saveMedia({ userId: 1, type: 'image', bytes: Buffer.from('y'), mime: 'image/png' });
+    store.addMedia(sp.id, 'character', 'jane', { status: 'ready', media_id: photo2.id });
     store.addMedia(sp.id, 'character', 'jane', { status: 'ready', media_id: photo.id });
     d.shots[0].setup = { ...READ };
     d.shots[0].swap = { on: true, people: { 'woman at the counter': 'jane', 'man outside': 'tom' }, objects: { kettle: 'nope' } };
     store.saveScreenplay(sp.id, v, { doc: d });
     examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
     const swapped = JSON.parse(jobs()[jobs().length - 1].params);
-    assert.deepEqual(swapped.refMediaIds, [key, photo.id]);
+    // Both of Jane's photos go in (newest first), and the result is checked against them.
+    assert.deepEqual(swapped.refMediaIds, [key, photo.id, photo2.id]);
     assert.match(swapped.prompt, /Keep the camera position, framing, angle, lens and light exactly as in image 1/);
-    assert.match(swapped.prompt, /The woman at the counter becomes Jane, who looks exactly like the person in image 2 \(woman in her forties/);
+    assert.match(swapped.prompt, /Replace the woman at the counter entirely with Jane, the exact person shown in images 2 and 3: the same face/);
+    assert.match(swapped.prompt, /not a blend with the original person \(woman in her forties/);
+    assert.equal(swapped.verifyAttempts, 3);
+    assert.deepEqual(swapped.likeness, [{ name: 'Jane', mediaIds: [photo.id, photo2.id] }]);
     assert.doesNotMatch(swapped.prompt, /Tom|kettle/);
     // Only the newest frame is waiting: the earlier drawing was dropped.
     assert.deepEqual(store.listMedia(sp.id, 'frame').filter((r) => r.target === 'sh1' && r.status === 'pending').length, 1);
   });
+});
+
+test('a drawn frame with a camera move is animated once its job finishes', async () => {
+  await withExampleDeps(async () => {
+    const { sp, version } = await withExample();
+    const d = store.getScreenplay(sp.id)!.doc;
+    d.shots[0].setup = { ...READ, size: 'Close Up', movement: 'Dolly in' };
+    d.shots[0].seconds = 30;
+    store.saveScreenplay(sp.id, version, { doc: d });
+    const drawn = examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
+    assert.equal(drawn.status, 'pending');
+    assert.equal(store.listMedia(sp.id, 'clip').length, 0, 'nothing to animate yet');
+    const out = (require('../mediaStore') as typeof import('../mediaStore')).saveMedia({ userId: 1, type: 'image', bytes: Buffer.from('f'), mime: 'image/png' });
+    db.prepare("UPDATE jobs SET status = 'succeeded', result = ? WHERE id = ?").run(JSON.stringify({ media_ids: [out.id] }), drawn.job_id);
+    render.syncJobs(sp.id);
+    const clips = store.listMedia(sp.id, 'clip');
+    assert.equal(clips.length, 1);
+    const params = JSON.parse(jobs().find((j) => j.id === clips[0].job_id)!.params);
+    assert.deepEqual([params.imageMediaId, params.duration], [out.id, 8], 'the drawn frame, as long as the model allows');
+    assert.match(params.prompt, /dollies slowly forward/);
+    render.syncJobs(sp.id);
+    assert.equal(store.listMedia(sp.id, 'clip').length, 1, 'not animated twice');
+  });
+});
+
+test('camera move prompts and what counts as moving', () => {
+  assert.equal(examples.isMoving('Static'), false);
+  assert.equal(examples.isMoving(undefined), false);
+  assert.equal(examples.isMoving('Arc'), true);
+  assert.match(examples.clipPrompt('Arc', { people: ['Jane'] }), /orbit shot.*Jane keeps the same face and look throughout/s);
+  assert.match(examples.clipPrompt('Whip pan'), /^Camera movement: whip pan/);
 });
 
 test('an example needs ShotVL’s read before a frame can be made, and a still can’t be trimmed', async () => {

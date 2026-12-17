@@ -238,12 +238,12 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
 // ── views ────────────────────────────────────────────────────────────────────
 
 function mediaView(rows: ScreenplayMedia[]) {
-  // Frames and music: the newest row (maybe still rendering) and the newest finished one.
+  // Frames, clips and music: the newest row (maybe still rendering) and the newest finished one.
   const latest: Record<string, ScreenplayMedia> = {};
   const lastReady: Record<string, ScreenplayMedia> = {};
   const other: ScreenplayMedia[] = [];
   for (const r of rows) {
-    if (r.role === 'frame' || r.role === 'music') {
+    if (r.role === 'frame' || r.role === 'music' || r.role === 'clip') {
       const k = `${r.role}:${r.target}`;
       if (r.status !== 'superseded') latest[k] = r;
       if (r.status === 'ready') lastReady[k] = r;

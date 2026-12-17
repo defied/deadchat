@@ -5,7 +5,7 @@
 // drawn with the example as its reference.
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { AlertTriangle, ChevronDown, Clapperboard, Film, Image as ImageIcon, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Clapperboard, Video, Film, Image as ImageIcon, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import * as api from '../../api/screenplays';
 import type { Detail, ScreenplayDoc, Shot, ShotSwap } from '../../api/screenplays';
 import { SETUP_FIELDS, typeFromSetup, type SetupField, type ShotSetup } from './cinema';
@@ -69,6 +69,10 @@ export function ShotPanel({
   const frame = detail?.media.latest[`frame:${shot.id}`];
   const shown = frame?.status === 'ready' ? frame : detail?.media.lastReady[`frame:${shot.id}`];
   const gen = api.generatedMeta(frame);
+  // The frame animated with the camera move, when the shot has one.
+  const clipRow = detail?.media.latest[`clip:${shot.id}`];
+  const clip = clipRow && api.clipMeta(clipRow)?.frame === shown?.id ? clipRow : undefined;
+  const clipReady = clip?.status === 'ready' && clip.media_id ? clip : undefined;
   const setup = shot.setup ?? read;
   const changed = changedFields(read, setup);
   const swaps = useMemo(() => activeSwaps(shot.swap, meta?.detected, doc), [shot.swap, meta?.detected, doc]);
@@ -112,6 +116,10 @@ export function ShotPanel({
   const genBadge =
     frame?.status === 'pending' ? (
       <span className="sp-badge amber">Drawing…</span>
+    ) : clip?.status === 'pending' ? (
+      <span className="sp-badge amber">Animating: {clip.label}…</span>
+    ) : clipReady && current ? (
+      <span className="sp-badge green">{clipReady.label} move</span>
     ) : !current ? (
       <span className="sp-badge amber">Out of date</span>
     ) : gen && !gen.changes.filter((c) => c.field !== 'movement').length && !gen.swaps.length ? (
@@ -119,16 +127,34 @@ export function ShotPanel({
     ) : (
       <span className="sp-badge amber">{gen?.swaps.length ? 'Cast and props swapped' : 'Regenerated'}</span>
     );
-  const genFrame = (
-    <span className={`sp-frame ${frame?.status === 'pending' ? 'busy' : ''}`}>
-      {shown?.media_id ? <SpImage mediaId={shown.media_id} alt={`Shot ${number}`} /> : <span className="sp-frame-empty">{frame?.status === 'failed' ? '' : 'No frame yet'}</span>}
-      {frame?.status === 'pending' && (
+  const genFrame = (big?: boolean) => (
+    <span className={`sp-frame ${frame?.status === 'pending' || clip?.status === 'pending' ? 'busy' : ''}`}>
+      {big && clipReady?.media_id ? (
+        <ClipVideo mediaId={clipReady.media_id} poster={shown?.media_id} />
+      ) : shown?.media_id ? (
+        <SpImage mediaId={shown.media_id} alt={`Shot ${number}`} />
+      ) : (
+        <span className="sp-frame-empty">{frame?.status === 'failed' ? '' : 'No frame yet'}</span>
+      )}
+      {frame?.status === 'pending' ? (
         <span className="sp-frame-status">
           <Sparkles size={12} /> Drawing from the example…
         </span>
-      )}
+      ) : clip?.status === 'pending' ? (
+        <span className="sp-frame-status">
+          <Video size={12} /> Animating the {clip.label?.toLowerCase()} move…
+        </span>
+      ) : !big && clipReady ? (
+        <span className="sp-frame-status">
+          <Video size={12} /> {clipReady.label}
+        </span>
+      ) : null}
     </span>
   );
+  const clipFailed = clip?.status === 'failed' ? clip : undefined;
+  // A camera move the current frame hasn't been animated with yet (e.g. made before moves were animated).
+  const wantsMotion = !!setup?.movement && setup.movement !== 'Static' && !(meta?.kind === 'video' && !changed.length && !swaps.length);
+  const missingClip = current && frame?.status === 'ready' && wantsMotion && !clip;
 
   // Back to ShotVL's values with nothing swapped: the shot is the example again (a copy, no drawing).
   const autoKey = useRef('');
@@ -233,12 +259,17 @@ export function ShotPanel({
                 {pick === 'example' ? (
                   <ExampleView row={example} meta={meta!} shotId={shot.id} readOnly={readOnly} onTrim={(range) => run('trim', () => api.trimExample(screenplayId, shot.id, example.id, range))} />
                 ) : (
-                  genFrame
+                  genFrame(true)
                 )}
               </div>
               {pick === 'generated' && frame?.status === 'failed' && (
                 <div className="sp-shot-warn">
                   <AlertTriangle size={12} /> {frame.error}
+                </div>
+              )}
+              {pick === 'generated' && clipFailed && (
+                <div className="sp-shot-warn">
+                  <AlertTriangle size={12} /> The {clipFailed.label?.toLowerCase()} move couldn’t be animated: {clipFailed.error}
                 </div>
               )}
               <button className={`sp-settings-toggle ${open ? 'open' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -322,7 +353,9 @@ export function ShotPanel({
                   );
                 })}
               </div>
-              {changed.includes('movement') && changed.length === 1 && <p className="field-hint">Camera movement doesn’t change a still frame; it’s kept with the shot.</p>}
+              {setup?.movement && setup.movement !== 'Static' && (meta?.kind !== 'video' || changed.length > 0 || swaps.length > 0) && (
+                <p className="field-hint">The generated shot is animated with the {setup.movement.toLowerCase()} move (Wan 2.2 image-to-video) once its frame is ready.</p>
+              )}
 
 
               {!pick && (
@@ -344,7 +377,7 @@ export function ShotPanel({
                       <span className="sp-grow" />
                       {genBadge}
                     </span>
-                    {genFrame}
+                    {genFrame()}
                     <span className="sp-pick-cta">{shown?.media_id ? 'Use the generated shot' : 'Waiting for the frame…'}</span>
                   </button>
                 </div>
@@ -352,6 +385,11 @@ export function ShotPanel({
               {!pick && frame?.status === 'failed' && (
                 <div className="sp-shot-warn">
                   <AlertTriangle size={12} /> {frame.error}
+                </div>
+              )}
+              {!pick && clipFailed && (
+                <div className="sp-shot-warn">
+                  <AlertTriangle size={12} /> The {clipFailed.label?.toLowerCase()} move couldn’t be animated: {clipFailed.error}
                 </div>
               )}
               <span className="field-hint">
@@ -390,8 +428,8 @@ export function ShotPanel({
                   >
                     Change example
                   </button>
-                  <button className="btn btn-sm btn-primary" onClick={regenerate} disabled={!!busy || current || untouched || frame?.status === 'pending'} title={current ? 'The frame already shows these values' : 'Draw the frame again from the example with these values'}>
-                    {busy === 'generate' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} Regenerate
+                  <button className="btn btn-sm btn-primary" onClick={regenerate} disabled={!!busy || frame?.status === 'pending' || ((current || untouched) && !clipFailed && !missingClip)} title={current ? 'The frame already shows these values' : 'Draw the frame again from the example with these values'}>
+                    {busy === 'generate' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} {missingClip || clipFailed ? `Animate ${setup?.movement?.toLowerCase() ?? ''}`.trim() : 'Regenerate'}
                   </button>
                 </div>
               )}
@@ -592,4 +630,12 @@ function SwapRow({ kind, from, value, options, readOnly, onPick }: { kind: strin
       </select>
     </label>
   );
+}
+
+/** A shot's camera move: loops quietly, the frame as its poster. */
+function ClipVideo({ mediaId, poster }: { mediaId: number; poster?: number | null }) {
+  const video = useBlobUrl(mediaId);
+  const still = useBlobUrl(poster ?? null);
+  if (!video.url) return poster ? <SpImage mediaId={poster} alt="Shot frame" /> : null;
+  return <video src={video.url} poster={still.url ?? undefined} autoPlay loop muted playsInline controls />;
 }

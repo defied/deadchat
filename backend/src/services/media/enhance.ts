@@ -116,6 +116,39 @@ export async function verifyImage(userPrompt: string, imageB64: string, rules?: 
   }
 }
 
+/**
+ * Does the person in a generated image look exactly like their photos? The first
+ * image is the result; the photos follow, in the order of `people`.
+ */
+export async function verifyLikeness(imageB64: string, people: Array<{ name: string; images: string[] }>): Promise<Verdict> {
+  const withPhotos = people.filter((p) => p.images.length);
+  if (!withPhotos.length) return { score: 10, pass: true, issues: [] };
+  const llm = await pickModel(true);
+  let n = 1;
+  const listing = withPhotos
+    .map((p) => {
+      const nums = p.images.map(() => ++n);
+      return `${p.name}: reference photo${nums.length > 1 ? 's' : ''} ${nums.join(', ')}`;
+    })
+    .join('; ');
+  const system =
+    'You check casting continuity for a film. Image 1 is a generated frame; the other images are reference photos of the actors who must appear in it. ' +
+    'For each actor, find them in image 1 and compare them with their reference photos feature by feature: face shape, eyes, eyebrows, nose, mouth, ' +
+    'skin tone, hair colour, hairstyle and length, facial hair, apparent age and build. Ignore pose, expression, lighting and camera angle. ' +
+    'Respond with JSON: {"score": <1-10>, "issues": ["<concrete difference to fix>", ...]}. ' +
+    'Score 9 or 10 only if every actor would pass as the same person as in their photos; a resemblance or a blend with someone else is 6 or lower; ' +
+    'an actor missing from image 1 is 1. Issues name the actor and the feature that differs, e.g. "Jane: hair is straight, photos show tight curls"; empty list if none.';
+  const raw = await chat(llm, system, `Actors: ${listing}.`, [imageB64, ...withPhotos.flatMap((p) => p.images)], true);
+  try {
+    const d = JSON.parse(raw) as { score?: number; issues?: unknown };
+    const score = Math.max(1, Math.min(10, Number(d.score) || 1));
+    const issues = Array.isArray(d.issues) ? d.issues.map(String).filter(Boolean).slice(0, 6) : [];
+    return { score, issues, pass: score >= 9, rulesBroken: false };
+  } catch {
+    return { score: 5, pass: false, issues: ['The likeness check gave no usable answer'], rulesBroken: false };
+  }
+}
+
 /** One chat turn with the local model (vision when images are given). */
 export async function localChat(system: string, user: string, images?: string[]): Promise<{ model: string; text: string }> {
   const model = await pickModel(!!images?.length);

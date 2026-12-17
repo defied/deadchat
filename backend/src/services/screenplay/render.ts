@@ -15,6 +15,7 @@ import { asString, llmJson } from './llm';
 import { agentParts, agentPrompt, defineAgent } from './agents';
 import { castingPrompt, characterPrompt, propPrompt, hashOf, planMusic } from './prompts';
 import * as store from './store';
+import { startClip } from './examples/examples';
 import type { Character, Prop, Screenplay, ScreenplayMedia, Shot } from './types';
 
 export const STABLE_MS = 6000;
@@ -47,7 +48,14 @@ export function syncJobs(screenplayId: number): void {
       } catch {
         /* ignore */
       }
-      if (mediaId) store.updateMedia(row.id, { status: 'ready', media_id: mediaId, error: null });
+      if (mediaId) {
+        store.updateMedia(row.id, { status: 'ready', media_id: mediaId, error: null });
+        // A frame made for a camera move is animated next.
+        if (row.role === 'frame') {
+          const sp = store.getScreenplay(screenplayId);
+          if (sp) startClip(sp, { ...row, status: 'ready', media_id: mediaId });
+        }
+      }
       else store.setStatus(row.id, 'failed', 'Nothing was produced');
     } else if (job.status === 'failed' || job.status === 'canceled') {
       store.setStatus(row.id, 'failed', friendlyError(job.error || job.status, row.role));
