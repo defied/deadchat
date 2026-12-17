@@ -73,6 +73,13 @@ export function ShotPanel({
   const clipRow = detail?.media.latest[`clip:${shot.id}`];
   const clip = clipRow && api.clipMeta(clipRow)?.frame === shown?.id ? clipRow : undefined;
   const clipReady = clip?.status === 'ready' && clip.media_id ? clip : undefined;
+  const cm = api.clipMeta(clip);
+  const lastCheck = cm?.checks?.[cm.checks.length - 1];
+  const rejected = lastCheck
+    ? `ShotVL rejected try ${lastCheck.attempt}: ${lastCheck.wrong.map((w) => `${SETUP_FIELDS[w.field].label.toLowerCase()} looked like ${w.got?.toLowerCase() ?? 'nothing clear'}, not ${w.want.toLowerCase()}`).join('; ')}`
+    : null;
+  const clipStatus =
+    cm?.stage === 'checking' ? `ShotVL is checking the ${clip?.label?.toLowerCase()} move…` : `Animating the ${clip?.label?.toLowerCase()} move${(cm?.attempt ?? 1) > 1 ? ` (try ${cm!.attempt} of 3)` : ''}…`;
   const setup = shot.setup ?? read;
   const changed = changedFields(read, setup);
   const swaps = useMemo(() => activeSwaps(shot.swap, meta?.detected, doc), [shot.swap, meta?.detected, doc]);
@@ -117,9 +124,9 @@ export function ShotPanel({
     frame?.status === 'pending' ? (
       <span className="sp-badge amber">Drawing…</span>
     ) : clip?.status === 'pending' ? (
-      <span className="sp-badge amber">Animating: {clip.label}…</span>
+      <span className="sp-badge amber">{cm?.stage === 'checking' ? 'Checking the move…' : `Animating: ${clip.label}${(cm?.attempt ?? 1) > 1 ? ` (try ${cm!.attempt})` : ''}…`}</span>
     ) : clipReady && current ? (
-      <span className="sp-badge green">{clipReady.label} move</span>
+      <span className="sp-badge green" title="ShotVL checked the clip against the shot's values">{clipReady.label} move · checked</span>
     ) : !current ? (
       <span className="sp-badge amber">Out of date</span>
     ) : gen && !gen.changes.filter((c) => c.field !== 'movement').length && !gen.swaps.length ? (
@@ -142,7 +149,7 @@ export function ShotPanel({
         </span>
       ) : clip?.status === 'pending' ? (
         <span className="sp-frame-status">
-          <Video size={12} /> Animating the {clip.label?.toLowerCase()} move…
+          <Video size={12} /> {clipStatus}
         </span>
       ) : !big && clipReady ? (
         <span className="sp-frame-status">
@@ -267,6 +274,7 @@ export function ShotPanel({
                   <AlertTriangle size={12} /> {frame.error}
                 </div>
               )}
+              {pick === 'generated' && clip?.status === 'pending' && rejected && <span className="field-hint">{rejected}. Rendering again.</span>}
               {pick === 'generated' && clipFailed && (
                 <div className="sp-shot-warn">
                   <AlertTriangle size={12} /> The {clipFailed.label?.toLowerCase()} move couldn’t be animated: {clipFailed.error}
@@ -387,6 +395,7 @@ export function ShotPanel({
                   <AlertTriangle size={12} /> {frame.error}
                 </div>
               )}
+              {!pick && clip?.status === 'pending' && rejected && <span className="field-hint">{rejected}. Rendering again.</span>}
               {!pick && clipFailed && (
                 <div className="sp-shot-warn">
                   <AlertTriangle size={12} /> The {clipFailed.label?.toLowerCase()} move couldn’t be animated: {clipFailed.error}

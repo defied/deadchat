@@ -76,7 +76,23 @@ export interface ClipMeta {
   /** The frame row it animates. */
   frame: number;
   movement: string;
+  /** The values ShotVL must see in the clip: the move, and every value changed from the example. */
+  expect?: ShotSetup;
+  /** Which render this is (1 = first); a clip ShotVL rejects is rendered again up to CLIP_ATTEMPTS. */
+  attempt?: number;
+  stage?: 'rendering' | 'checking';
+  /** ShotVL's read of each rejected render, and what didn't match. */
+  checks?: Array<{ attempt: number; read: ShotSetup; wrong: ClipMismatch[] }>;
 }
+
+export interface ClipMismatch {
+  field: SetupField;
+  want: string;
+  got?: string;
+}
+
+/** Renders of one clip before ShotVL's rejections fail it. */
+export const CLIP_ATTEMPTS = 3;
 
 export function parseMeta<T>(row: Pick<ScreenplayMedia, 'meta'> | null | undefined): T | null {
   if (!row?.meta) return null;
@@ -276,6 +292,7 @@ const CHANGE_WORDS: Partial<Record<SetupField, string>> = {
   lightType: 'lighting',
   lightCondition: 'light quality',
   composition: 'composition',
+  movement: 'camera movement',
 };
 
 export interface PromptSwap {
@@ -388,19 +405,38 @@ export function startClip(sp: Screenplay, frame: ScreenplayMedia): ScreenplayMed
   const gen = parseMeta<{ generated?: GeneratedMeta }>(frame)?.generated;
   if (!gen || !isMoving(gen.motion)) return null;
   if (store.listMedia(sp.id, 'clip').some((r) => parseMeta<{ clip?: ClipMeta }>(r)?.clip?.frame === frame.id)) return null;
-  const model = CLIP_MODELS.map((id) => getMediaModel(id)).find((m): m is MediaModel => !!m && m.kind === 'video');
+  const model = clipModel();
   if (!model) {
     const row = store.addMedia(sp.id, 'clip', frame.target, { status: 'failed', label: gen.motion });
     store.updateMedia(row.id, { meta: JSON.stringify({ clip: { frame: frame.id, movement: gen.motion } }), error: 'No image-to-video model (Wan 2.2) is available to animate the shot' });
     return store.getMedia(row.id) ?? row;
   }
+  // ShotVL checks the move, plus every value the writer changed from the example.
+  const expect: ShotSetup = { movement: gen.motion };
+  for (const c of gen.changes) if (c.field !== 'movement' && gen.setup[c.field]) expect[c.field] = gen.setup[c.field];
+  supersedeClips(sp.id, frame.target);
+  const { jobId, prompt } = enqueueClip(sp, frame, gen, model, 1);
+  const clip: ClipMeta = { frame: frame.id, movement: gen.motion, expect, attempt: 1, stage: 'rendering', checks: [] };
+  const row = store.addMedia(sp.id, 'clip', frame.target, { prompt, job_id: jobId, label: gen.motion });
+  store.updateMedia(row.id, { meta: JSON.stringify({ clip }) });
+  return { ...row, meta: JSON.stringify({ clip }) };
+}
+
+function clipModel(): MediaModel | undefined {
+  return CLIP_MODELS.map((id) => getMediaModel(id)).find((m): m is MediaModel => !!m && m.kind === 'video');
+}
+
+function enqueueClip(sp: Screenplay, frame: ScreenplayMedia, gen: GeneratedMeta, model: MediaModel, attempt: number, missed?: ClipMismatch[]): { jobId: number; prompt: string } {
   const shot = sp.doc.shots.find((s) => s.id === frame.target);
   const ex = shot ? exampleOf(sp, shot) : null;
   const exMeta = parseMeta<ExampleMeta>(ex) ?? {};
   const range = model.durations ?? { min: 2, max: 5, default: 5 };
   const seconds = Math.min(range.max, Math.max(range.min, Math.round(shot?.seconds ?? range.default)));
-  const prompt = clipPrompt(gen.motion, { people: gen.swaps.filter((s) => s.kind === 'character').map((s) => s.name), style: sp.doc.settings.style });
-  supersedeClips(sp.id, frame.target);
+  let prompt = clipPrompt(gen.motion!, { people: gen.swaps.filter((s) => s.kind === 'character').map((s) => s.name), style: sp.doc.settings.style });
+  if (missed?.length) {
+    // Say plainly what the last render got wrong; a new seed does the rest.
+    prompt = `${missed.map((m) => `${CHANGE_WORDS[m.field] ?? m.field}: it must be ${m.want.toLowerCase()}${m.got ? `, not ${m.got.toLowerCase()}` : ''}`).join('. ')}. ${prompt}`;
+  }
   const jobId = enqueue(
     'video',
     {
@@ -408,18 +444,75 @@ export function startClip(sp: Screenplay, frame: ScreenplayMedia): ScreenplayMed
       prompt,
       negative: CLIP_NEGATIVE,
       ratio: nearestRatio(model, exMeta.width, exMeta.height),
-      seed: Math.floor(Math.random() * 2_147_483_647),
+      seed: Math.floor(Math.random() * 2_147_483_647) + attempt,
       duration: seconds,
       fast: !!model.hasFastMode,
       enhance: false,
-      imageMediaId: frame.media_id,
+      imageMediaId: frame.media_id!,
     },
     { userId: sp.userId, heavy: true },
   );
-  const clip: ClipMeta = { frame: frame.id, movement: gen.motion };
-  const row = store.addMedia(sp.id, 'clip', frame.target, { prompt, job_id: jobId, label: gen.motion });
-  store.updateMedia(row.id, { meta: JSON.stringify({ clip }) });
-  return { ...row, meta: JSON.stringify({ clip }) };
+  return { jobId, prompt };
+}
+
+/** What in ShotVL's read of a clip doesn't match the values it was made for. */
+export function clipMismatches(expect: ShotSetup, read: ShotSetup): ClipMismatch[] {
+  return (Object.keys(expect) as SetupField[])
+    .filter((f) => expect[f] && read[f] !== expect[f])
+    .map((f) => ({ field: f, want: expect[f]!, ...(read[f] ? { got: read[f] } : {}) }));
+}
+
+const checking = new Set<number>();
+
+/**
+ * A clip's render finished: ShotVL reads it before it's shown. It must show the
+ * values it was made for; if not, it's rejected and rendered again, and after
+ * CLIP_ATTEMPTS rejections the clip fails with what ShotVL saw.
+ */
+export function clipRendered(sp: Screenplay, row: ScreenplayMedia, mediaId: number): void {
+  if (checking.has(row.id)) return;
+  checking.add(row.id);
+  const clip = parseMeta<{ clip?: ClipMeta }>(row)?.clip;
+  store.updateMedia(row.id, { meta: JSON.stringify({ clip: { ...clip, stage: 'checking' } }) });
+  void checkClip(sp, row.id, mediaId)
+    .catch((e) => store.setStatus(row.id, 'failed', `ShotVL couldn’t check the clip: ${(e as Error).message}`))
+    .finally(() => checking.delete(row.id));
+}
+
+async function checkClip(sp: Screenplay, rowId: number, mediaId: number): Promise<void> {
+  const row = store.getMedia(rowId);
+  const clip = parseMeta<{ clip?: ClipMeta }>(row)?.clip;
+  const media = getMedia(mediaId);
+  if (!row || !clip || !media) throw new Error('the clip is missing');
+  const expect = clip.expect ?? { movement: clip.movement };
+  const stills = await exampleDeps.videoStills(getMediaPath(media.filename));
+  // Size, angle and the rest are read on the first frame (where the shot starts); the move across all of them.
+  const read = await exampleDeps.analyze({ ...stills, key: 0 }, 'video');
+  const wrong = clipMismatches(expect, read);
+  const now = store.getMedia(rowId);
+  if (!now || now.status !== 'pending') return; // superseded while ShotVL looked
+  if (!wrong.length) {
+    store.updateMedia(rowId, { status: 'ready', media_id: mediaId, error: null, meta: JSON.stringify({ clip: { ...clip, stage: undefined, read } }) });
+    return;
+  }
+  const attempt = clip.attempt ?? 1;
+  const checks = [...(clip.checks ?? []), { attempt, read, wrong }];
+  const say = wrong.map((m) => `${SETUP_FIELDS[m.field].label.toLowerCase()} ${m.got ? `looked like ${m.got.toLowerCase()}` : 'wasn’t clear'}, not ${m.want.toLowerCase()}`).join('; ');
+  const frame = store.getMedia(clip.frame);
+  const gen = parseMeta<{ generated?: GeneratedMeta }>(frame)?.generated;
+  const model = clipModel();
+  if (attempt >= CLIP_ATTEMPTS || !frame || !gen || !model) {
+    store.updateMedia(rowId, { meta: JSON.stringify({ clip: { ...clip, stage: undefined, checks } }) });
+    store.setStatus(rowId, 'failed', `ShotVL rejected ${checks.length === 1 ? 'the clip' : `all ${checks.length} tries`}: ${say}.`);
+    return;
+  }
+  const fresh = store.getScreenplay(sp.id) ?? sp;
+  const next = enqueueClip(fresh, frame, gen, model, attempt + 1, wrong);
+  store.updateMedia(rowId, {
+    job_id: next.jobId,
+    prompt: next.prompt,
+    meta: JSON.stringify({ clip: { ...clip, attempt: attempt + 1, stage: 'rendering', checks } }),
+  });
 }
 
 /** The shot's frame is the example as it is: a copy of its key still. */
