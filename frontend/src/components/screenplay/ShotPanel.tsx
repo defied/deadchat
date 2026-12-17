@@ -362,7 +362,7 @@ export function ShotPanel({
                 })}
               </div>
               {setup?.movement && setup.movement !== 'Static' && (meta?.kind !== 'video' || changed.length > 0 || swaps.length > 0) && (
-                <p className="field-hint">The generated shot is animated with the {setup.movement.toLowerCase()} move (Wan 2.2 image-to-video) once its frame is ready.</p>
+                <p className="field-hint">The generated shot is animated along a {setup.movement.toLowerCase()} camera path (Wan 2.2) once its frame is ready, and ShotVL checks the move.</p>
               )}
 
 

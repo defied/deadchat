@@ -423,12 +423,16 @@ async function until(fn: () => boolean, ms = 3000): Promise<void> {
 
 async function withExampleDeps<T>(fn: () => Promise<T>): Promise<T> {
   const real = { ...examples.exampleDeps };
+  const realClip = { ...examples.clipDeps };
+  // No ComfyUI in tests: the camera-path model counts as not installed unless a test says so.
+  examples.clipDeps.available = (id: string) => (id === examples.CAMERA_MODEL ? false : undefined);
   examples.exampleDeps.analyze = async () => ({ ...READ });
   examples.exampleDeps.detect = async () => ({ people: ['woman at the counter'], objects: ['kitchen knife', 'kettle'] });
   try {
     return await fn();
   } finally {
     Object.assign(examples.exampleDeps, real);
+    Object.assign(examples.clipDeps, realClip);
   }
 }
 
@@ -570,18 +574,18 @@ test('ShotVL checks a finished clip: shown only when it reads the new values, re
     examples.exampleDeps.videoStills = async () => ({ frames: [Buffer.from('a'), Buffer.from('b')], key: 1, width: 1280, height: 720, duration: 5 });
     examples.exampleDeps.analyze = async (stills) => {
       seenKey = stills.key;
-      return { ...READ, movement: 'Pan' };
+      return { ...READ, movement: 'Dolly in' };
     };
 
-    // Read as a pan: rejected and rendered again, told what was wrong.
+    // Read as a dolly: rejected and rendered again, told what was wrong.
     const firstJob = clipRow().job_id;
     finish();
     await until(() => meta().attempt === 2);
     assert.equal(seenKey, 0, 'size and the rest are read where the shot starts');
     assert.equal(clipRow().status, 'pending');
     assert.notEqual(clipRow().job_id, firstJob);
-    assert.match(JSON.parse(jobs().find((j) => j.id === clipRow().job_id)!.params).prompt, /^camera movement: it must be arc, not pan\. The camera arcs/);
-    assert.deepEqual(meta().checks![0].wrong, [{ field: 'movement', want: 'Arc', got: 'Pan' }]);
+    assert.match(JSON.parse(jobs().find((j) => j.id === clipRow().job_id)!.params).prompt, /^camera movement: it must be arc, not dolly in\. The camera arcs/);
+    assert.deepEqual(meta().checks![0].wrong, [{ field: 'movement', want: 'Arc', got: 'Dolly in' }]);
 
     // Read as an arc: shown.
     examples.exampleDeps.analyze = async () => ({ ...READ, movement: 'Arc' });
@@ -606,6 +610,26 @@ test('ShotVL checks a finished clip: shown only when it reads the new values, re
     assert.equal(clipRow().status, 'failed');
     assert.match(clipRow().error!, /ShotVL rejected all 3 tries: shot size looked like medium, not close up/);
   });
+});
+
+test('with the camera-path model installed, a move is rendered along its camera path, full steps', async () => {
+  await withExampleDeps(async () => {
+    examples.clipDeps.available = () => true;
+    const { sp, version } = await withExample();
+    const d = store.getScreenplay(sp.id)!.doc;
+    d.shots[0].setup = { ...READ, movement: 'Arc' };
+    store.saveScreenplay(sp.id, version, { doc: d });
+    examples.generateFrame(store.getScreenplay(sp.id)!, 'sh1');
+    const params = JSON.parse(jobs()[jobs().length - 1].params);
+    assert.deepEqual([params.catalogId, params.camera, params.fast], ['wan22-14b-camera', { move: 'Arc' }, false]);
+  });
+});
+
+test('ShotVL can’t always tell close moves apart: an arc read as a truck passes, a dolly doesn’t', () => {
+  assert.deepEqual(examples.clipMismatches({ movement: 'Arc' }, { movement: 'Truck' }), []);
+  assert.deepEqual(examples.clipMismatches({ movement: 'Crane' }, { movement: 'Pedestal' }), []);
+  assert.equal(examples.clipMismatches({ movement: 'Arc' }, { movement: 'Dolly in' }).length, 1);
+  assert.equal(examples.clipMismatches({ movement: 'Arc', size: 'Close Up' }, { movement: 'Arc', size: 'Medium' }).length, 1);
 });
 
 test('camera move prompts and what counts as moving', () => {

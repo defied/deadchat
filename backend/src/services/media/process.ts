@@ -8,7 +8,7 @@ import { saveMedia, getMedia, getMediaPath } from '../mediaStore';
 import { evictAllModels } from '../ollama';
 import { freeMemory } from '../comfyui';
 import * as assetPipeline from '../assetPipeline';
-import { getMediaModel, buildGraph, resolveParams, ratioFromSize, type MediaModel, type Ratio } from './catalog';
+import { getMediaModel, buildGraph, resolveParams, ratioFromSize, type CameraMove, type MediaModel, type Ratio } from './catalog';
 import { runCloudflare } from './cloudflare';
 import { runGraph, uploadInputImage, type RunOutput } from './runner';
 import { enhancePrompt, verifyImage, verifyLikeness, correctPrompt, type Verdict } from './enhance';
@@ -37,6 +37,8 @@ export interface CatalogJobParams {
   imageMediaId?: number;
   /** Reference images (media ids) for models that take several (maxRefs). */
   refMediaIds?: number[];
+  /** An explicit camera move, for camera-control models. */
+  camera?: CameraMove;
   /**
    * People who must look exactly like their photos (media ids). With verifyAttempts > 1
    * each attempt is checked for likeness against the photos instead of against the prompt.
@@ -173,6 +175,7 @@ async function runCatalogJob(job: Job, raw: Record<string, unknown>): Promise<vo
       duration: p.duration,
       fast: p.fast,
       audio: p.audio,
+      camera: p.camera,
       image: imageName,
       refImages: refImages.length ? refImages : undefined,
     };

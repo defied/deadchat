@@ -58,7 +58,7 @@ export function sampleTimes(from: number, to: number, count = FRAME_COUNT): numb
   return Array.from({ length: count }, (_, i) => +(from + (len * (i + 0.5)) / count).toFixed(3));
 }
 
-export async function videoStills(file: string, range?: { in?: number; out?: number }): Promise<Stills> {
+export async function videoStills(file: string, range?: { in?: number; out?: number }, count = FRAME_COUNT): Promise<Stills> {
   const duration = await videoDuration(file);
   const from = Math.min(Math.max(0, range?.in ?? 0), duration);
   const to = Math.min(duration, Math.max(from + 0.1, range?.out ?? duration));
@@ -66,7 +66,7 @@ export async function videoStills(file: string, range?: { in?: number; out?: num
   try {
     const frames: Buffer[] = [];
     let size = { width: 0, height: 0 };
-    for (const [i, t] of sampleTimes(from, to).entries()) {
+    for (const [i, t] of sampleTimes(from, to, count).entries()) {
       const out = path.join(dir, `f${i}.png`);
       await frameDeps.run('ffmpeg', ['-v', 'error', '-ss', String(t), '-i', file, '-frames:v', '1', '-y', out]);
       if (!fs.existsSync(out)) continue;

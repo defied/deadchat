@@ -16,6 +16,7 @@ PICK = {
     "flux2-dev": "image_flux2_text_to_image",
     "wan22-5b": "video_wan2_2_5B_ti2v",
     "wan22-14b-i2v": "video_wan2_2_14B_i2v",
+    "wan22-14b-camera": "video_wan2_2_14B_fun_camera",
     "ltx25-t2v": "video_ltx2_5_t2v",
     "ltx25-i2v": "video_ltx2_5_i2v",
     "seedance25-t2v": "api_seedance2_5_t2v",
@@ -39,7 +40,7 @@ PICK = {
 }
 
 # Prompts we keep: negative prompts from the official templates (they are tuned).
-KEEP_TEXT_NODES = {("qwen-image-2512", "238:228"), ("wan22-5b", "7"), ("wan22-14b-i2v", "129:89"),
+KEEP_TEXT_NODES = {("qwen-image-2512", "238:228"), ("wan22-5b", "7"), ("wan22-14b-i2v", "129:89"), ("wan22-14b-camera", "99"),
                    ("ltx25-t2v", "405:373"), ("ltx25-i2v", "398:373")}
 
 
