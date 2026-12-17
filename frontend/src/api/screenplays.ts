@@ -33,6 +33,8 @@ export interface Shot {
   setup?: ShotSetup;
   /** Put the film's own cast and props in place of who and what is in the example. */
   swap?: ShotSwap;
+  /** Which image the shot uses, once the writer picks: the example as it is, or the generated frame. */
+  pick?: 'example' | 'generated';
   seconds?: number;
   /** Music cue description (Sound tab). */
   music?: string;

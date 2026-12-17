@@ -5,7 +5,7 @@
 // drawn with the example as its reference.
 
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import { AlertTriangle, Clapperboard, Film, Image as ImageIcon, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Clapperboard, Film, Image as ImageIcon, Link2, Loader2, RotateCcw, Sparkles, Trash2, Upload, X } from 'lucide-react';
 import * as api from '../../api/screenplays';
 import type { Detail, ScreenplayDoc, Shot, ShotSwap } from '../../api/screenplays';
 import { SETUP_FIELDS, typeFromSetup, type SetupField, type ShotSetup } from './cinema';
@@ -74,6 +74,14 @@ export function ShotPanel({
   const swaps = useMemo(() => activeSwaps(shot.swap, meta?.detected, doc), [shot.swap, meta?.detected, doc]);
   const current = frameMatches(gen, shot.example, setup, swaps);
   const untouched = changed.every((f) => f === 'movement') && !swaps.length;
+  const pick = shot.pick;
+  // Settings stay open until an image is picked; after that they fold under the arrow.
+  const [open, setOpen] = useState(!pick);
+  useEffect(() => setOpen(!shot.pick), [shot.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = (k: 'example' | 'generated') => {
+    patch({ pick: k }, `shot:${shot.id}:pick`);
+    setOpen(false);
+  };
 
   // ShotVL's read arrives: it becomes the shot's values (the writer changes them from there).
   useEffect(() => {
@@ -95,6 +103,32 @@ export function ShotPanel({
   };
 
   const generate = () => run('generate', () => api.generateShot(screenplayId, shot.id));
+  // A tweak the writer asks to draw: the shot uses the drawn frame.
+  const regenerate = () => {
+    if (pick && pick !== 'generated') patch({ pick: 'generated' }, `shot:${shot.id}:pick`);
+    void generate();
+  };
+
+  const genBadge =
+    frame?.status === 'pending' ? (
+      <span className="sp-badge amber">Drawing…</span>
+    ) : !current ? (
+      <span className="sp-badge amber">Out of date</span>
+    ) : gen && !gen.changes.filter((c) => c.field !== 'movement').length && !gen.swaps.length ? (
+      <span className="sp-badge green">Same as example</span>
+    ) : (
+      <span className="sp-badge amber">{gen?.swaps.length ? 'Cast and props swapped' : 'Regenerated'}</span>
+    );
+  const genFrame = (
+    <span className={`sp-frame ${frame?.status === 'pending' ? 'busy' : ''}`}>
+      {shown?.media_id ? <SpImage mediaId={shown.media_id} alt={`Shot ${number}`} /> : <span className="sp-frame-empty">{frame?.status === 'failed' ? '' : 'No frame yet'}</span>}
+      {frame?.status === 'pending' && (
+        <span className="sp-frame-status">
+          <Sparkles size={12} /> Drawing from the example…
+        </span>
+      )}
+    </span>
+  );
 
   // Back to ShotVL's values with nothing swapped: the shot is the example again (a copy, no drawing).
   const autoKey = useRef('');
@@ -110,13 +144,13 @@ export function ShotPanel({
   const addFile = (f: File) =>
     run('upload', async () => {
       const out = await api.uploadExample(screenplayId, shot.id, f);
-      patch({ example: out.added, setup: undefined, swap: shot.swap ? { ...shot.swap, people: {}, objects: {} } : undefined }, `shot:${shot.id}:example`);
+      patch({ example: out.added, setup: undefined, pick: undefined, swap: shot.swap ? { ...shot.swap, people: {}, objects: {} } : undefined }, `shot:${shot.id}:example`);
       return out;
     });
   const addLink = (url: string) =>
     run('link', async () => {
       const out = await api.linkExample(screenplayId, shot.id, url);
-      patch({ example: out.added, setup: undefined, swap: shot.swap ? { ...shot.swap, people: {}, objects: {} } : undefined }, `shot:${shot.id}:example`);
+      patch({ example: out.added, setup: undefined, pick: undefined, swap: shot.swap ? { ...shot.swap, people: {}, objects: {} } : undefined }, `shot:${shot.id}:example`);
       return out;
     });
 
@@ -175,152 +209,192 @@ export function ShotPanel({
 
       {example?.status === 'ready' && read && (
         <>
-          <div className="sp-shotpanel-sec">
-            <span className="sp-adj-head">ShotVL analysis</span>
-            {changed.length ? <span className="sp-badge amber">{changed.length} edited</span> : <span className="sp-badge accent">{Object.keys(read).length} read</span>}
-            <span className="sp-grow" />
-            {changed.length > 0 && !readOnly && (
-              <button className="btn btn-sm btn-ghost" onClick={() => patch({ setup: read }, `shot:${shot.id}:setup`)}>
-                <RotateCcw size={12} /> Reset all to ShotVL
-              </button>
-            )}
-          </div>
-          <div className="sp-dims">
-            {FIELDS.map((f) => {
-              const edited = changed.includes(f);
-              const none = f === 'movement' && meta?.kind !== 'video' && !read.movement;
-              return (
-                <label key={f} className={`sp-dim ${edited ? 'edited' : ''}`}>
-                  <span className="sp-dim-head">
-                    {SETUP_FIELDS[f].label}
-                    <span className="sp-grow" />
-                    {edited ? (
-                      <>
-                        <span className="sp-dim-flag">Edited</span>
-                        {!readOnly && (
-                          <button
-                            type="button"
-                            className="sp-dim-reset"
-                            title={`Back to ShotVL’s read: ${read[f] ?? 'not set'}`}
-                            aria-label={`Reset ${SETUP_FIELDS[f].label} to ShotVL’s read`}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              const next = { ...setup };
-                              if (read[f]) next[f] = read[f];
-                              else delete next[f];
-                              patch({ setup: next }, `shot:${shot.id}:setup`);
-                            }}
-                          >
-                            <RotateCcw size={11} />
-                          </button>
-                        )}
-                      </>
-                    ) : read[f] ? (
-                      <span className="sp-dim-src">ShotVL</span>
-                    ) : null}
-                  </span>
-                  <select
-                    value={setup?.[f] ?? ''}
-                    disabled={readOnly}
-                    onChange={(e) => {
-                      const next = { ...setup };
-                      if (e.target.value) next[f] = e.target.value;
-                      else delete next[f];
-                      patch({ setup: next }, `shot:${shot.id}:setup`);
-                    }}
-                  >
-                    <option value="">{none ? 'Still image: none' : '—'}</option>
-                    {SETUP_FIELDS[f].options.map((o) => (
-                      <option key={o} value={o}>
-                        {o}
-                      </option>
-                    ))}
-                  </select>
-                  {edited && <span className="sp-dim-was">ShotVL read: {read[f] ?? 'nothing'}</span>}
-                </label>
-              );
-            })}
-          </div>
-          {changed.includes('movement') && changed.length === 1 && <p className="field-hint">Camera movement doesn’t change a still frame; it’s kept with the shot.</p>}
-
-          <div className="sp-pair">
-            <div className="sp-pair-col">
+          {pick ? (
+            <>
               <div className="sp-shotpanel-sec">
-                <span className="sp-adj-head">{untouched ? 'Example' : 'Example (reference)'}</span>
+                <div className="sp-pick-toggle" role="radiogroup" aria-label="Image used for this shot">
+                  {(['example', 'generated'] as const).map((k) => (
+                    <button
+                      key={k}
+                      role="radio"
+                      aria-checked={pick === k}
+                      className={pick === k ? 'on' : ''}
+                      disabled={readOnly || (k === 'generated' && !shown?.media_id)}
+                      onClick={() => choose(k)}
+                    >
+                      {k === 'example' ? 'Example' : 'Generated'}
+                    </button>
+                  ))}
+                </div>
                 <span className="sp-grow" />
-                <span className="field-hint sp-ex-label" title={meta?.source ?? example.label ?? ''}>
-                  {meta?.kind === 'video' ? <Film size={12} /> : <ImageIcon size={12} />} {example.label ?? (meta?.kind === 'video' ? 'Video' : 'Image')}
-                </span>
+                {pick === 'generated' ? genBadge : <span className="sp-badge accent">{meta?.kind === 'video' ? 'Example video' : 'Example image'}</span>}
               </div>
-              <ExampleView row={example} meta={meta!} shotId={shot.id} readOnly={readOnly} onTrim={(range) => run('trim', () => api.trimExample(screenplayId, shot.id, example.id, range))} />
-            </div>
-            <div className="sp-pair-col">
-              <div className="sp-shotpanel-sec">
-                <span className="sp-adj-head">Generated shot</span>
-                <span className="sp-grow" />
-                {frame?.status === 'pending' ? (
-                  <span className="sp-badge amber">Drawing…</span>
-                ) : !current ? (
-                  <span className="sp-badge amber">Out of date</span>
-                ) : gen && !gen.changes.filter((c) => c.field !== 'movement').length && !gen.swaps.length ? (
-                  <span className="sp-badge green">Same as example</span>
+              <div className="sp-picked">
+                {pick === 'example' ? (
+                  <ExampleView row={example} meta={meta!} shotId={shot.id} readOnly={readOnly} onTrim={(range) => run('trim', () => api.trimExample(screenplayId, shot.id, example.id, range))} />
                 ) : (
-                  <span className="sp-badge amber">{gen?.swaps.length ? 'Cast and props swapped' : 'Regenerated'}</span>
+                  genFrame
                 )}
               </div>
-              <div className={`sp-frame ${frame?.status === 'pending' ? 'busy' : ''}`}>
-                {shown?.media_id ? <SpImage mediaId={shown.media_id} alt={`Shot ${number}`} /> : <div className="sp-frame-empty">{frame?.status === 'failed' ? '' : 'No frame yet'}</div>}
-                {frame?.status === 'pending' && (
-                  <span className="sp-frame-status">
-                    <Sparkles size={12} /> Drawing from the example…
-                  </span>
-                )}
-              </div>
-              <span className="field-hint">
-                {untouched
-                  ? 'Nothing changed from ShotVL’s read, so the example is used as it is.'
-                  : `Same place, light and look as the example; ${[changed.filter((f) => f !== 'movement').length ? 'only the changed values move' : '', swaps.length ? 'your cast and props swapped in' : ''].filter(Boolean).join(', ')}.`}
-              </span>
-              {frame?.status === 'failed' && (
+              {pick === 'generated' && frame?.status === 'failed' && (
                 <div className="sp-shot-warn">
                   <AlertTriangle size={12} /> {frame.error}
                 </div>
               )}
-            </div>
-          </div>
-
-          {changed.length > 0 && (
-            <div className="sp-changes">
-              Changed from the example:
-              {changed.map((f) => (
-                <span key={f} className="sp-chip-static">
-                  {SETUP_FIELDS[f].label}: {read[f] ?? '—'} → {setup?.[f]}
-                </span>
-              ))}
+              <button className={`sp-settings-toggle ${open ? 'open' : ''}`} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+                <ChevronDown size={14} className="sp-settings-chev" aria-hidden />
+                Shot settings
+                <span className="sp-grow" />
+                {changed.length ? <span className="sp-badge amber">{changed.length} edited</span> : <span className="field-hint">ShotVL’s read</span>}
+              </button>
+            </>
+          ) : (
+            <div className="sp-pickhint">
+              <b>Pick the image for this shot.</b> The settings fold away once you choose; open them again any time to tweak.
             </div>
           )}
 
-          <CastSwap doc={doc} shot={shot} detected={meta?.detected} readOnly={readOnly} onChange={(swap) => patch({ swap }, `shot:${shot.id}:swap`)} />
+          {(!pick || open) && (
+            <div className={pick ? 'sp-settings' : 'sp-settings-flat'}>
+              <div className="sp-shotpanel-sec">
+                <span className="sp-adj-head">ShotVL analysis</span>
+                {changed.length ? <span className="sp-badge amber">{changed.length} edited</span> : <span className="sp-badge accent">{Object.keys(read).length} read</span>}
+                <span className="sp-grow" />
+                {changed.length > 0 && !readOnly && (
+                  <button className="btn btn-sm btn-ghost" onClick={() => patch({ setup: read }, `shot:${shot.id}:setup`)}>
+                    <RotateCcw size={12} /> Reset all to ShotVL
+                  </button>
+                )}
+              </div>
+              <div className="sp-dims">
+                {FIELDS.map((f) => {
+                  const edited = changed.includes(f);
+                  const none = f === 'movement' && meta?.kind !== 'video' && !read.movement;
+                  return (
+                    <label key={f} className={`sp-dim ${edited ? 'edited' : ''}`}>
+                      <span className="sp-dim-head">
+                        {SETUP_FIELDS[f].label}
+                        <span className="sp-grow" />
+                        {edited ? (
+                          <>
+                            <span className="sp-dim-flag">Edited</span>
+                            {!readOnly && (
+                              <button
+                                type="button"
+                                className="sp-dim-reset"
+                                title={`Back to ShotVL’s read: ${read[f] ?? 'not set'}`}
+                                aria-label={`Reset ${SETUP_FIELDS[f].label} to ShotVL’s read`}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  const next = { ...setup };
+                                  if (read[f]) next[f] = read[f];
+                                  else delete next[f];
+                                  patch({ setup: next }, `shot:${shot.id}:setup`);
+                                }}
+                              >
+                                <RotateCcw size={11} />
+                              </button>
+                            )}
+                          </>
+                        ) : read[f] ? (
+                          <span className="sp-dim-src">ShotVL</span>
+                        ) : null}
+                      </span>
+                      <select
+                        value={setup?.[f] ?? ''}
+                        disabled={readOnly}
+                        onChange={(e) => {
+                          const next = { ...setup };
+                          if (e.target.value) next[f] = e.target.value;
+                          else delete next[f];
+                          patch({ setup: next }, `shot:${shot.id}:setup`);
+                        }}
+                      >
+                        <option value="">{none ? 'Still image: none' : '—'}</option>
+                        {SETUP_FIELDS[f].options.map((o) => (
+                          <option key={o} value={o}>
+                            {o}
+                          </option>
+                        ))}
+                      </select>
+                      {edited && <span className="sp-dim-was">ShotVL read: {read[f] ?? 'nothing'}</span>}
+                    </label>
+                  );
+                })}
+              </div>
+              {changed.includes('movement') && changed.length === 1 && <p className="field-hint">Camera movement doesn’t change a still frame; it’s kept with the shot.</p>}
 
-          {error && (
-            <div className="sp-shot-warn">
-              <AlertTriangle size={12} /> {error}
-            </div>
-          )}
-          {!readOnly && (
-            <div className="sp-shotpanel-actions">
-              <button
-                className="btn btn-sm"
-                onClick={() => {
-                  if (!window.confirm('Use a different example? ShotVL reads it again and the shot starts from it.')) return;
-                  patch({ example: undefined, setup: undefined }, `shot:${shot.id}:example`);
-                }}
-              >
-                Change example
-              </button>
-              <button className="btn btn-sm btn-primary" onClick={generate} disabled={!!busy || current || untouched || frame?.status === 'pending'} title={current ? 'The frame already shows these values' : 'Draw the frame again from the example with these values'}>
-                {busy === 'generate' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} Regenerate
-              </button>
+
+              {!pick && (
+                <div className="sp-pair" role="radiogroup" aria-label="Image used for this shot">
+                  <button className="sp-pick" role="radio" aria-checked={false} disabled={readOnly} onClick={() => choose('example')}>
+                    <span className="sp-shotpanel-sec">
+                      <span className="sp-adj-head">{untouched ? 'Example' : 'Example (reference)'}</span>
+                      <span className="sp-grow" />
+                      <span className="field-hint sp-ex-label" title={meta?.source ?? example.label ?? ''}>
+                        {meta?.kind === 'video' ? <Film size={12} /> : <ImageIcon size={12} />} {example.label ?? (meta?.kind === 'video' ? 'Video' : 'Image')}
+                      </span>
+                    </span>
+                    <span className="sp-frame">{meta?.key ? <SpImage mediaId={meta.key} alt="Example" /> : null}</span>
+                    <span className="sp-pick-cta">Use the example</span>
+                  </button>
+                  <button className="sp-pick" role="radio" aria-checked={false} disabled={readOnly || !shown?.media_id} onClick={() => choose('generated')}>
+                    <span className="sp-shotpanel-sec">
+                      <span className="sp-adj-head">Generated shot</span>
+                      <span className="sp-grow" />
+                      {genBadge}
+                    </span>
+                    {genFrame}
+                    <span className="sp-pick-cta">{shown?.media_id ? 'Use the generated shot' : 'Waiting for the frame…'}</span>
+                  </button>
+                </div>
+              )}
+              {!pick && frame?.status === 'failed' && (
+                <div className="sp-shot-warn">
+                  <AlertTriangle size={12} /> {frame.error}
+                </div>
+              )}
+              <span className="field-hint">
+                {untouched
+                  ? 'Nothing changed from ShotVL’s read, so the generated shot is the example as it is.'
+                  : `Generated: same place, light and look as the example; ${[changed.filter((f) => f !== 'movement').length ? 'only the changed values move' : '', swaps.length ? 'your cast and props swapped in' : ''].filter(Boolean).join(', ')}.`}
+              </span>
+
+              {changed.length > 0 && (
+                <div className="sp-changes">
+                  Changed from the example:
+                  {changed.map((f) => (
+                    <span key={f} className="sp-chip-static">
+                      {SETUP_FIELDS[f].label}: {read[f] ?? '—'} → {setup?.[f]}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <CastSwap doc={doc} shot={shot} detected={meta?.detected} readOnly={readOnly} onChange={(swap) => patch({ swap }, `shot:${shot.id}:swap`)} />
+
+              {error && (
+                <div className="sp-shot-warn">
+                  <AlertTriangle size={12} /> {error}
+                </div>
+              )}
+              {!readOnly && (
+                <div className="sp-shotpanel-actions">
+                  <button
+                    className="btn btn-sm"
+                    onClick={() => {
+                      if (!window.confirm('Use a different example? ShotVL reads it again and the shot starts from it.')) return;
+                      patch({ example: undefined, setup: undefined, pick: undefined }, `shot:${shot.id}:example`);
+                      setOpen(true);
+                    }}
+                  >
+                    Change example
+                  </button>
+                  <button className="btn btn-sm btn-primary" onClick={regenerate} disabled={!!busy || current || untouched || frame?.status === 'pending'} title={current ? 'The frame already shows these values' : 'Draw the frame again from the example with these values'}>
+                    {busy === 'generate' ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />} Regenerate
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>

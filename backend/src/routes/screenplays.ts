@@ -169,6 +169,7 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
       ...(Number.isSafeInteger(s?.example) && (s?.example ?? 0) > 0 ? { example: s.example } : {}),
       setup: cleanSetup(s?.setup),
       ...(swap ? { swap } : {}),
+      ...(s?.pick === 'example' || s?.pick === 'generated' ? { pick: s.pick } : {}),
       seconds: num(s?.seconds, 0, 3600),
       music: str(s?.music, 600),
     };

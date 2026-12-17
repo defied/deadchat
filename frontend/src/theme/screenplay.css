@@ -757,3 +757,41 @@ kbd {
 @media (max-width: 1100px) {
   .sp-shotpanel, .sp-shotpanel-empty { position: static; max-width: none; max-height: none; }
 }
+
+/* Pick an image: the two frames are choices; the picked one fills the panel */
+.sp-pickhint { font-size: 13px; color: var(--color-text-secondary); line-height: 1.45; }
+.sp-pick {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px; text-align: left; cursor: pointer;
+  background: var(--color-surface-light); border: 1.5px solid var(--color-border); border-radius: var(--radius);
+  color: inherit; font: inherit; transition: border-color 0.12s ease, background 0.12s ease;
+}
+.sp-pick:hover:not(:disabled) { border-color: var(--color-accent); background: var(--color-accent-dim); }
+.sp-pick:disabled { cursor: default; opacity: 0.7; }
+.sp-pick .sp-frame { cursor: inherit; aspect-ratio: 16 / 9; }
+.sp-pick-cta { font-size: 12px; font-weight: 500; color: var(--color-accent-light); text-align: center; }
+.sp-pick:disabled .sp-pick-cta { color: var(--color-text-dim); }
+
+.sp-pick-toggle { display: inline-flex; padding: 2px; gap: 2px; border-radius: 999px; background: var(--color-surface-light); border: 1px solid var(--color-border); }
+.sp-pick-toggle button {
+  border: 0; background: none; color: var(--color-text-secondary); font-size: 12px; padding: 3px 12px; border-radius: 999px; cursor: pointer;
+}
+.sp-pick-toggle button.on { background: var(--color-accent); color: #fff; }
+.sp-pick-toggle button:disabled:not(.on) { opacity: 0.45; cursor: default; }
+
+.sp-picked { margin: 0 -12px; }
+.sp-picked .sp-frame { aspect-ratio: auto; min-height: 200px; border-radius: 0; cursor: default; }
+.sp-picked .sp-frame img { height: auto; max-height: 62vh; object-fit: contain; }
+.sp-picked .sp-frame video { width: 100%; display: block; max-height: 62vh; }
+.sp-picked .sp-ex-trim { padding: 6px 12px 0; }
+.sp-picked .sp-ex-video { max-height: none; background: none; }
+
+.sp-settings-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 10px; cursor: pointer;
+  background: var(--color-surface-light); border: 1px solid var(--color-border); border-radius: var(--radius);
+  color: var(--color-text); font-size: 13px; font-weight: 600;
+}
+.sp-settings-toggle:hover { border-color: var(--color-border-light); }
+.sp-settings-chev { transition: transform 0.15s ease; transform: rotate(-90deg); color: var(--color-text-dim); }
+.sp-settings-toggle.open .sp-settings-chev { transform: rotate(0deg); }
+.sp-settings, .sp-settings-flat { display: flex; flex-direction: column; gap: 12px; }
+.sp-settings { margin-top: -6px; padding: 10px; border: 1px solid var(--color-border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }

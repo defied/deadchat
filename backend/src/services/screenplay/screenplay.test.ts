@@ -114,8 +114,9 @@ test('cleanDoc keeps placeholder profiles and a shot’s example, values and swa
         example: 12,
         setup: { size: 'close up', angle: 'sideways' },
         swap: { on: true, people: { 'woman at the desk': 'c1', '': 'c2', 'man': 'bad id!' }, objects: { 'oil lamp': 'p1' } },
+        pick: 'example',
       },
-      { id: 'sh2', anchorId: 'a1', example: -3, swap: { on: 'yes' } },
+      { id: 'sh2', anchorId: 'a1', example: -3, swap: { on: 'yes' }, pick: 'both' },
     ],
     characters: [{ id: 'c1', name: 'Marcus', placeholder: true }, { id: 'c2', name: 'Jane', placeholder: 'x' }],
   });
@@ -126,6 +127,8 @@ test('cleanDoc keeps placeholder profiles and a shot’s example, values and swa
   assert.deepEqual(d.shots[0].swap, { on: true, people: { 'woman at the desk': 'c1' }, objects: { 'oil lamp': 'p1' } });
   assert.equal(d.shots[1].example, undefined);
   assert.equal(d.shots[1].swap, undefined);
+  assert.equal(d.shots[0].pick, 'example');
+  assert.equal(d.shots[1].pick, undefined);
 });
 
 test('cleanDoc keeps the pitch and drops junk', () => {
