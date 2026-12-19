@@ -1,0 +1,30 @@
+# Dependabot opens pull requests for security fixes as soon as an advisory is published, and for
+# routine version updates weekly. The security workflow (security.yml) covers what's already deployed.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /backend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule: { interval: weekly, day: monday }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }
+  - package-ecosystem: pip
+    directory: /tts-service
+    schedule: { interval: weekly, day: monday }
+  - package-ecosystem: pip
+    directory: /deploy/gpu-box/med-service
+    schedule: { interval: weekly, day: monday }
