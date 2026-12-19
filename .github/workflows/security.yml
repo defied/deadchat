@@ -1,0 +1,307 @@
+name: Security scan and patch
+
+# Scans the images that are deployed right now (the tags in deploy/k8s/deadchat.yaml) and the
+# repository for known vulnerabilities (CVEs), and patches what it can:
+#
+# - OS packages with a fix (Alpine, nginx, Node base image): rebuilds both images from scratch with
+#   the newest base images and `apk upgrade` (Build and deploy, refresh=true). The rebuild bumps
+#   the manifest, and ArgoCD rolls it out.
+# - npm packages with a fix: opens a pull request with `npm audit fix` applied to the lockfiles.
+#   Merging it builds and deploys as usual.
+# - Anything with a fix that is still deployed after the rebuild: opens (or updates) one issue,
+#   so nothing sits unpatched silently.
+#
+# Findings also go to the repository's Security tab (code scanning). Pull requests are scanned too,
+# and fail on CRITICAL findings that already have a fix.
+
+on:
+  schedule:
+    - cron: '17 11 * * *'   # daily, 03:17 Pacific
+  workflow_dispatch:
+    inputs:
+      patch:
+        description: 'Rebuild images / open a dependency PR if fixable vulnerabilities are found'
+        type: boolean
+        default: true
+  workflow_run:
+    workflows: ['Build and deploy']
+    types: [completed]
+  pull_request:
+    paths:
+      - 'backend/package*.json'
+      - 'frontend/package*.json'
+      - 'deploy/docker/**'
+      - 'tts-service/requirements.txt'
+      - 'deploy/gpu-box/**/requirements.txt'
+      - '.github/workflows/security.yml'
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TRIVY_VERSION: v0.77.0
+  SEVERITY: HIGH,CRITICAL
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    # After a build, only rescan when the build succeeded.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    outputs:
+      os_fixable: ${{ steps.count.outputs.os_fixable }}
+      npm_fixable: ${{ steps.count.outputs.npm_fixable }}
+      total_fixable: ${{ steps.count.outputs.total_fixable }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deployed image tags
+        id: images
+        if: github.event_name != 'pull_request'
+        run: |
+          backend=$(grep -oE 'ghcr.io/[^ ]+/deadchat-backend:[^ "]+' deploy/k8s/deadchat.yaml | head -1)
+          frontend=$(grep -oE 'ghcr.io/[^ ]+/deadchat-frontend:[^ "]+' deploy/k8s/deadchat.yaml | head -1)
+          echo "backend=$backend" >> "$GITHUB_OUTPUT"
+          echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "Scanning $backend and $frontend"
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # trivy-action is pinned to a commit (v0.36.0), not a tag: its tags were hijacked once.
+      - name: Scan backend image
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ steps.images.outputs.backend }}
+          scanners: vuln
+          ignore-unfixed: true
+          severity: ${{ env.SEVERITY }}
+          format: json
+          output: backend.json
+          exit-code: '0'
+
+      - name: Scan frontend image
+        if: github.event_name != 'pull_request'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: ${{ steps.images.outputs.frontend }}
+          scanners: vuln
+          ignore-unfixed: true
+          severity: ${{ env.SEVERITY }}
+          format: json
+          output: frontend.json
+          exit-code: '0'
+          skip-setup-trivy: true
+
+      - name: Scan repository (lockfiles, Dockerfiles, k8s manifests, leaked secrets)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          ignore-unfixed: true
+          severity: ${{ env.SEVERITY }}
+          format: json
+          output: repo.json
+          exit-code: '0'
+          skip-setup-trivy: ${{ github.event_name != 'pull_request' }}
+
+      - name: Convert to SARIF
+        run: |
+          for f in backend frontend repo; do
+            [ -f "$f.json" ] || continue
+            trivy convert --format sarif --output "$f.sarif" "$f.json"
+          done
+
+      - name: Upload backend findings to the Security tab
+        if: always() && hashFiles('backend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          sarif_file: backend.sarif
+          category: image-backend
+      - name: Upload frontend findings to the Security tab
+        if: always() && hashFiles('frontend.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          sarif_file: frontend.sarif
+          category: image-frontend
+      - name: Upload repository findings to the Security tab
+        if: always() && hashFiles('repo.sarif') != ''
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c
+        with:
+          sarif_file: repo.sarif
+          category: repository
+
+      - name: Count fixable findings
+        id: count
+        run: |
+          count() { # file, jq filter on .Results[]
+            [ -f "$1" ] || { echo 0; return; }
+            jq "[.Results[]? | select($2) | .Vulnerabilities[]? | select(.FixedVersion != null and .FixedVersion != \"\")] | length" "$1"
+          }
+          os=$(( $(count backend.json '.Class == "os-pkgs"') + $(count frontend.json '.Class == "os-pkgs"') ))
+          npm=$(( $(count backend.json '.Class == "lang-pkgs"') + $(count frontend.json '.Class == "lang-pkgs"') + $(count repo.json '.Type == "npm"') ))
+          total=$(( os + npm + $(count repo.json '.Type != "npm"') ))
+          echo "os_fixable=$os" >> "$GITHUB_OUTPUT"
+          echo "npm_fixable=$npm" >> "$GITHUB_OUTPUT"
+          echo "total_fixable=$total" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Vulnerabilities with a fix available ($SEVERITY)"
+            echo
+            echo "| Where | Package | CVE | Severity | Installed | Fixed in |"
+            echo "|---|---|---|---|---|---|"
+            for f in backend frontend repo; do
+              [ -f "$f.json" ] || continue
+              jq -r --arg w "$f" '.Results[]? | .Target as $t | .Vulnerabilities[]? | select(.FixedVersion != null and .FixedVersion != "")
+                | "| \($w): \($t) | \(.PkgName) | \(.VulnerabilityID) | \(.Severity) | \(.InstalledVersion) | \(.FixedVersion) |"' "$f.json"
+            done | sort -u
+            echo
+            echo "OS packages: **$os** · npm packages: **$npm** · total: **$total**"
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: trivy-results
+          path: |
+            *.json
+            summary.md
+          retention-days: 30
+
+      - name: Fail pull request on fixable CRITICAL findings
+        if: github.event_name == 'pull_request'
+        run: |
+          n=$(jq '[.Results[]? | .Vulnerabilities[]? | select(.Severity == "CRITICAL" and .FixedVersion != null and .FixedVersion != "")] | length' repo.json)
+          if [ "$n" -gt 0 ]; then
+            echo "::error::$n CRITICAL vulnerabilities with an available fix. See the job summary."
+            exit 1
+          fi
+
+  # Rebuild both images with fresh base images and OS packages. Only from the daily schedule or a
+  # manual run, never right after a build, so a fix that isn't published yet can't cause a loop.
+  patch-images:
+    needs: scan
+    if: >-
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.patch)) &&
+      needs.scan.outputs.os_fixable != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start a refresh build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh workflow run build.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}" -f refresh=true
+          echo "Started **Build and deploy** with refresh=true to patch ${{ needs.scan.outputs.os_fixable }} OS package findings." >> "$GITHUB_STEP_SUMMARY"
+
+  # Apply `npm audit fix` (no breaking major upgrades) and open a pull request with the lockfile
+  # changes. Pull requests opened by GITHUB_TOKEN don't start other workflows; merging does.
+  patch-dependencies:
+    needs: scan
+    if: >-
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.patch)) &&
+      needs.scan.outputs.npm_fixable != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: npm audit fix
+        run: |
+          for dir in backend frontend; do
+            echo "::group::$dir"
+            (cd "$dir" && npm audit fix --package-lock-only --ignore-scripts || true)
+            (cd "$dir" && npm audit --omit=dev --audit-level=high || true) > "audit-$dir.txt"
+            echo "::endgroup::"
+          done
+      - name: Open pull request
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03  # v8.1.4
+        with:
+          branch: security/npm-audit-fix
+          delete-branch: true
+          add-paths: |
+            backend/package-lock.json
+            backend/package.json
+            frontend/package-lock.json
+            frontend/package.json
+          commit-message: 'fix(deps): npm audit fix for known vulnerabilities'
+          title: 'fix(deps): patch vulnerable npm packages'
+          body: |
+            The daily security scan found npm packages with known vulnerabilities that have a fix.
+            This applies `npm audit fix` (no breaking major-version upgrades) to the lockfiles.
+
+            Merging builds and deploys new images. Anything `npm audit fix` couldn't fix without a
+            major upgrade stays listed in the scan's job summary and in the Security tab.
+          labels: security, dependencies
+
+  # Fixable findings still deployed right after a build (the refresh couldn't fix them, or a
+  # dependency PR is waiting): keep one issue open with the current list.
+  report:
+    needs: scan
+    if: github.event_name == 'workflow_run' && needs.scan.outputs.total_fixable != '0'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: trivy-results
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Unpatched vulnerabilities in deployed images"
+          {
+            echo "Found after the build of \`${{ github.event.workflow_run.head_sha }}\` ([scan run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID))."
+            echo
+            cat summary.md
+            echo
+            echo "The daily scan rebuilds the images for OS package fixes and opens a pull request for npm fixes. Findings that remain need a manual upgrade (for example a major version) or a fix that isn't published yet."
+          } > body.md
+          gh label create security --repo "$GITHUB_REPOSITORY" --color B60205 2>/dev/null || true
+          num=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label security --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$num" ]; then
+            gh issue edit "$num" --repo "$GITHUB_REPOSITORY" --body-file body.md
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --label security --body-file body.md
+          fi
+
+  # Nothing fixable left after a build: close the issue.
+  resolve:
+    needs: scan
+    if: github.event_name == 'workflow_run' && needs.scan.outputs.total_fixable == '0'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          title="Unpatched vulnerabilities in deployed images"
+          for num in $(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label security --search "in:title \"$title\"" --json number --jq '.[].number'); do
+            gh issue close "$num" --repo "$GITHUB_REPOSITORY" --comment "Resolved: the build of \`${{ github.event.workflow_run.head_sha }}\` has no fixable $SEVERITY findings."
+          done

@@ -7,6 +7,11 @@ on:
       - 'deploy/k8s/**'
       - 'README.md'
   workflow_dispatch:
+    inputs:
+      refresh:
+        description: 'Rebuild from scratch with the newest base images and OS packages (used by the security workflow to patch CVEs)'
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -49,6 +54,10 @@ jobs:
           tags: |
             ${{ env.BACKEND_IMAGE }}:${{ steps.tag.outputs.sha }}
             ${{ env.BACKEND_IMAGE }}:latest
+          # Always pull the newest base image; on a refresh, skip the layer cache so
+          # `apk upgrade` in the Dockerfile picks up the latest OS security fixes.
+          pull: true
+          no-cache: ${{ inputs.refresh == true }}
           cache-from: type=gha,scope=backend
           cache-to: type=gha,scope=backend,mode=max
           labels: |
@@ -63,6 +72,10 @@ jobs:
           tags: |
             ${{ env.FRONTEND_IMAGE }}:${{ steps.tag.outputs.sha }}
             ${{ env.FRONTEND_IMAGE }}:latest
+          # Always pull the newest base image; on a refresh, skip the layer cache so
+          # `apk upgrade` in the Dockerfile picks up the latest OS security fixes.
+          pull: true
+          no-cache: ${{ inputs.refresh == true }}
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,scope=frontend,mode=max
           labels: |
@@ -83,5 +96,5 @@ jobs:
             exit 0
           fi
           git add deploy/k8s/deadchat.yaml
-          git commit -m "chore: bump images to ${{ steps.tag.outputs.sha }}"
+          git commit -m "chore: bump images to ${{ steps.tag.outputs.sha }}${{ inputs.refresh == true && ' (security refresh)' || '' }}"
           git push
