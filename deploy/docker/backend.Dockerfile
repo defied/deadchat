@@ -10,6 +10,9 @@ RUN apk add --no-cache python3 make g++
 # clips from video pages (YouTube, Vimeo…) pasted as links.
 RUN apk add --no-cache ffmpeg yt-dlp
 
+# UFO files: poppler renders scanned PDF pages and reads PDFs' text layers.
+RUN apk add --no-cache poppler-utils
+
 COPY backend/package.json backend/package-lock.json* ./
 RUN npm install
 

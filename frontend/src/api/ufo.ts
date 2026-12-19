@@ -1,0 +1,182 @@
+// UFO files: pipeline status, cases, document search, media.
+
+import client from './client';
+
+export interface StageCount {
+  stage: string;
+  queued: number;
+  running: number;
+  done: number;
+  failed: number;
+}
+
+export interface UfoStatus {
+  paused: boolean;
+  dataDir: string;
+  archivesToExtract: number;
+  models: { ocr: string; extract: string; embed: string; vision: string; tracker: string | null };
+  totals: {
+    sources: number;
+    duplicates: number;
+    documents: number;
+    videos: number;
+    pages: number;
+    pages_ocr: number;
+    cases: number;
+    links: number;
+    media: number;
+    bytes: string;
+  };
+  stages: StageCount[];
+  failures: Array<{ stage: string; ref_id: number; error: string; finished_at: string }>;
+}
+
+export interface CaseSummary {
+  id: number;
+  title: string;
+  summary: string | null;
+  occurred_at: string | null;
+  occurred_precision: string | null;
+  location_text: string | null;
+  lat: number | null;
+  lon: number | null;
+  shape: string | null;
+  official_explanation: string | null;
+  agency: string | null;
+  source_id: number;
+  source_path: string;
+  page_from: number | null;
+  score?: number | null;
+}
+
+export interface Evidence {
+  quote: string;
+  page: number | null;
+  verified: boolean;
+}
+
+export interface SkyObject {
+  body: string;
+  altitude: number;
+  azimuth: number;
+  magnitude: number;
+  separation?: number;
+}
+
+export interface SkyResult {
+  skipped?: boolean;
+  note: string;
+  sky?: 'day' | 'twilight' | 'night';
+  sunAltitude?: number;
+  visible?: SkyObject[];
+  matches?: SkyObject[];
+}
+
+export interface CaseDetail extends CaseSummary {
+  page_to: number | null;
+  occurred_text: string | null;
+  location_estimated: boolean;
+  duration_s: number | null;
+  object_count: number | null;
+  color: string | null;
+  size_text: string | null;
+  speed_text: string | null;
+  movement: string | null;
+  sound: string | null;
+  direction_text: string | null;
+  azimuth_deg: number | null;
+  elevation_deg: number | null;
+  witnesses_count: number | null;
+  witness_types: string | null;
+  sensors: string | null;
+  weather: string | null;
+  evidence: Record<string, Evidence>;
+  unverified_fields: string[];
+  extract_model: string | null;
+  collection: string | null;
+  source_pages: number | null;
+  source_kind: string;
+  links: Array<{ kind: string; score: number | null; reason: string | null; created_by: string; id: number; title: string; occurred_at: string | null; location_text: string | null; source_path: string }>;
+  knownChecks: Array<{ kind: string; result: SkyResult; created_at: string }>;
+}
+
+export interface CaseFilters {
+  q?: string;
+  semantic?: boolean;
+  from?: string;
+  to?: string;
+  shape?: string;
+  explained?: '' | 'explained' | 'unexplained';
+  limit?: number;
+  offset?: number;
+}
+
+export interface PageHit {
+  source_id: number;
+  source_path: string;
+  page_no: number;
+  snippet: string;
+  score: number | null;
+}
+
+export interface PageText {
+  source_id: number;
+  source_path: string;
+  page_no: number;
+  pages: number | null;
+  text: string | null;
+  text_from: string | null;
+  ocr_model: string | null;
+}
+
+export interface MotionFeature {
+  id: number;
+  summary: string;
+  duration: number;
+  speed: number;
+}
+
+export interface MediaItem {
+  id: number;
+  source_id: number;
+  source_path: string;
+  kind: string;
+  duration_s: number | null;
+  width: number | null;
+  height: number | null;
+  description: string | null;
+  features: MotionFeature[] | null;
+}
+
+export const getStatus = async (): Promise<UfoStatus> => (await client.get('/api/ufo/status')).data;
+export const pipeline = async (action: 'pause' | 'resume' | 'scan' | 'retry'): Promise<unknown> => (await client.post(`/api/ufo/pipeline/${action}`, {})).data;
+
+export async function searchCases(f: CaseFilters): Promise<{ total: number; cases: CaseSummary[] }> {
+  const params: Record<string, string> = {};
+  if (f.q) params.q = f.q;
+  if (f.semantic) params.semantic = '1';
+  if (f.from) params.from = f.from;
+  if (f.to) params.to = f.to;
+  if (f.shape) params.shape = f.shape;
+  if (f.explained) params.explained = f.explained;
+  params.limit = String(f.limit ?? 50);
+  params.offset = String(f.offset ?? 0);
+  return (await client.get('/api/ufo/cases', { params })).data;
+}
+
+export const getCase = async (id: number): Promise<CaseDetail> => (await client.get(`/api/ufo/cases/${id}`)).data;
+export const similarCases = async (id: number): Promise<CaseSummary[]> => (await client.get(`/api/ufo/cases/${id}/similar`)).data;
+export const linkCases = async (id: number, caseId: number, kind: 'same_incident' | 'similar', reason: string) =>
+  (await client.post(`/api/ufo/cases/${id}/links`, { caseId, kind, reason })).data;
+export const recheckCase = async (id: number) => (await client.post(`/api/ufo/cases/${id}/recheck`, {})).data;
+
+export const searchPages = async (q: string, semantic: boolean): Promise<PageHit[]> =>
+  (await client.get('/api/ufo/search/pages', { params: { q, semantic: semantic ? '1' : '0' } })).data;
+export const getPage = async (sourceId: number, page: number): Promise<PageText> => (await client.get(`/api/ufo/sources/${sourceId}/pages/${page}`)).data;
+export const pageImageUrl = (sourceId: number, page: number) => `/api/ufo/sources/${sourceId}/pages/${page}/image`;
+export const fileUrl = (sourceId: number) => `/api/ufo/sources/${sourceId}/file`;
+
+export const timeline = async (): Promise<Array<{ year: number; n: number }>> => (await client.get('/api/ufo/timeline')).data;
+export const listMedia = async (): Promise<MediaItem[]> => (await client.get('/api/ufo/media')).data;
+export const similarMotion = async (id: number): Promise<{ motion?: string; error?: string; matches: Array<{ media_id: number; source_path: string; similarity: number; motion: string }> }> =>
+  (await client.get(`/api/ufo/media/${id}/similar-motion`)).data;

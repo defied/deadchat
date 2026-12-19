@@ -8,6 +8,7 @@ export const TABS = [
   { id: 'social', label: 'Social Media', path: '/social' },
   { id: 'screenplays', label: 'Screenplay', path: '/screenplays' },
   { id: 'cases', label: 'Medical cases', path: '/cases' },
+  { id: 'ufo', label: 'UFO files', path: '/ufo' },
   { id: 'api', label: 'API access', path: '/tokens' },
 ] as const;
 
