@@ -97,7 +97,7 @@ spec:
     metadata:
       annotations:
         # Env comes from the ConfigMap, read at start: change this to restart after a config change.
-        deadchat/config-rev: "2026-12-18-ufo-files"
+        deadchat/config-rev: "2026-12-18-ufo-secret"
       labels:
         app.kubernetes.io/name: deadchat-backend
     spec:
@@ -296,6 +296,90 @@ spec:
                 name: deadchat-backend
                 port:
                   number: 3000
+# ---------------------------------------------------------------------------
+# UFO files: deadchat-ufo-secret (database password, database URL, the worker's
+# gateway token) is made in-cluster with random values the first time ArgoCD
+# syncs, and never changed after that. It is not in git and is never pruned.
+# ---------------------------------------------------------------------------
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ufo-secret-maker
+  namespace: deadchat
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ufo-secret-maker
+  namespace: deadchat
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+rules:
+  # get is limited to this one secret; create can't be limited by name in RBAC.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["deadchat-ufo-secret"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ufo-secret-maker
+  namespace: deadchat
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ufo-secret-maker
+subjects:
+  - kind: ServiceAccount
+    name: ufo-secret-maker
+    namespace: deadchat
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ufo-secret-maker
+  namespace: deadchat
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      serviceAccountName: ufo-secret-maker
+      restartPolicy: Never
+      containers:
+        - name: make-secret
+          image: ghcr.io/defied/deadchat-backend:691aef035513
+          imagePullPolicy: IfNotPresent
+          command: ["node", "dist/scripts/ensureUfoSecret.js"]
+          env:
+            - name: NODE_EXTRA_CA_CERTS
+              value: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
 # ---------------------------------------------------------------------------
 # UFO files: the downloaded files (read-only), a cache for rendered pages and
 # video frames, Postgres with pgvector, and the pipeline worker.
@@ -508,6 +592,8 @@ spec:
       app.kubernetes.io/name: deadchat-ufo-worker
   template:
     metadata:
+      annotations:
+        deadchat/config-rev: "2026-12-18-ufo-secret"
       labels:
         app.kubernetes.io/name: deadchat-ufo-worker
     spec:
