@@ -795,3 +795,9 @@ kbd {
 .sp-settings-toggle.open .sp-settings-chev { transform: rotate(0deg); }
 .sp-settings, .sp-settings-flat { display: flex; flex-direction: column; gap: 12px; }
 .sp-settings { margin-top: -6px; padding: 10px; border: 1px solid var(--color-border); border-top: 0; border-radius: 0 0 var(--radius) var(--radius); }
+
+/* Whole lines picked for copy, cut or delete. */
+.sp-row.picked { background: rgba(99, 102, 241, 0.16); box-shadow: -6px 0 0 rgba(99, 102, 241, 0.16), 6px 0 0 rgba(99, 102, 241, 0.16); }
+.sp-row.picked .sp-el, .sp-row.picked .sp-el:focus { background: transparent; box-shadow: none; }
+.sp-page.picking .sp-el { caret-color: transparent; }
+.sp-page.picking .sp-el::selection { background: transparent; }

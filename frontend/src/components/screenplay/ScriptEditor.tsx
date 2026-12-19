@@ -2,8 +2,12 @@
 // printed script, with Final Draft keys (Enter, Tab / Shift-Tab, Cmd/Ctrl+0-8)
 // and SmartType-style completion. Storyboard shots sit in a rail beside the
 // element they're pinned to.
+//
+// Whole lines can be picked (drag across them, Shift-click, Shift+Up/Down past
+// a line's edge, or Cmd/Ctrl+A twice) and copied, cut or deleted; a paste,
+// here or in another screenplay, keeps each line's element type.
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react';
 import { Clapperboard, MessageSquarePlus } from 'lucide-react';
 import type { Character, Detail, ElementType, ScreenplayDoc, ScriptElement, Shot } from '../../api/screenplays';
 import {
@@ -29,6 +33,7 @@ import {
 import { ShotPanel } from './ShotPanel';
 import { useReadOnly } from './access';
 import { moveCaret } from './merge';
+import { fromClip, pasteElements, removeRange, toClip } from './clipboard';
 import { useCollab } from './collab';
 
 interface Props {
@@ -60,6 +65,7 @@ const Row = memo(function Row({
   sceneNo,
   hasShot,
   lit,
+  picked,
   onHover,
   onOpenShot,
   onText,
@@ -76,6 +82,8 @@ const Row = memo(function Row({
   hasShot: boolean;
   /** Part of the shot being hovered or open. */
   lit: boolean;
+  /** Inside the block of whole lines picked for copy, cut or delete. */
+  picked: boolean;
   onHover: (elementId: string | null) => void;
   onOpenShot: (elementId: string) => void;
   onText: (index: number, text: string, caret: number) => void;
@@ -112,7 +120,7 @@ const Row = memo(function Row({
           <span>{page}.</span>
         </div>
       )}
-      <div className={`sp-row sp-r-${el.type}${lit ? ' lit' : ''}`} data-id={el.id} onMouseEnter={() => onHover(el.id)} onMouseLeave={() => onHover(null)}>
+      <div className={`sp-row sp-r-${el.type}${lit ? ' lit' : ''}${picked ? ' picked' : ''}`} data-id={el.id} data-index={index} onMouseEnter={() => onHover(el.id)} onMouseLeave={() => onHover(null)}>
         {sceneNo != null && <span className="sp-sceneno">{sceneNo}</span>}
         <textarea
           ref={(n) => {
@@ -241,6 +249,26 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
   elsRef.current = els;
   const charsRef = useRef(doc.characters);
   charsRef.current = doc.characters;
+  const readOnly = useReadOnly();
+
+  // Whole lines picked for copy, cut or delete, by id (ids survive edits
+  // from collaborators; indexes don't).
+  const [block, setBlock] = useState<{ anchor: string; focus: string } | null>(null);
+  const blockRef = useRef(block);
+  blockRef.current = block;
+  const blockRange = useCallback((): [number, number] | null => {
+    const b = blockRef.current;
+    if (!b) return null;
+    const a = elsRef.current.findIndex((e) => e.id === b.anchor);
+    const f = elsRef.current.findIndex((e) => e.id === b.focus);
+    return a < 0 || f < 0 ? null : [Math.min(a, f), Math.max(a, f)];
+  }, []);
+  const picked = useMemo(() => {
+    if (!block) return null;
+    const a = els.findIndex((e) => e.id === block.anchor);
+    const f = els.findIndex((e) => e.id === block.focus);
+    return a < 0 || f < 0 ? null : [Math.min(a, f), Math.max(a, f)];
+  }, [block, els]);
 
   const pages = useMemo(() => pageStarts(els), [els]);
   const scenes = useMemo(() => sceneNumbers(els), [els]);
@@ -405,12 +433,82 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
     return { ...d, shots, elements: elements.length ? elements : [{ id: newId(), type: 'action' as ElementType, text: '' }] };
   };
 
+  /** Pick whole lines from `anchor` to `focus`, keeping the keyboard on `focus`. */
+  const pickLines = useCallback((anchor: string, focus: string) => {
+    setBlock({ anchor, focus });
+    setSel(null);
+    setSuggest(null);
+    const n = nodes.current.get(focus);
+    if (n) {
+      if (document.activeElement !== n) n.focus();
+      n.setSelectionRange(n.selectionEnd, n.selectionEnd);
+    }
+  }, []);
+
+  const deleteBlock = useCallback(() => {
+    const b = blockRange();
+    if (!b) return;
+    let focusId = '';
+    update((d) => {
+      const r = removeRange(d, b[0], b[1]);
+      focusId = r.focusId;
+      return r.doc;
+    });
+    setBlock(null);
+    if (focusId) pendingFocus.current = { id: focusId, pos: 'end' };
+  }, [blockRange, update]);
+
   const onKey = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>, index: number) => {
       const t = e.currentTarget;
       const el = elsRef.current[index];
       const mod = e.metaKey || e.ctrlKey;
       const s = suggest && suggest.index === index ? suggest : null;
+      const key = e.key.toLowerCase();
+      const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+
+      // Picking whole lines: Shift+Up/Down past the edge of a line, Cmd/Ctrl+A twice.
+      const b = blockRange();
+      if (e.shiftKey && !mod && !e.altKey && vertical) {
+        const up = e.key === 'ArrowUp';
+        const els = elsRef.current;
+        if (b) {
+          e.preventDefault();
+          const f = els.findIndex((x) => x.id === blockRef.current!.focus);
+          const next = els[f + (up ? -1 : 1)];
+          if (next) pickLines(blockRef.current!.anchor, next.id);
+          return;
+        }
+        const atEdge = up ? t.selectionStart === 0 : t.selectionEnd === t.value.length;
+        const next = els[index + (up ? -1 : 1)];
+        if (atEdge && next) {
+          e.preventDefault();
+          pickLines(el.id, next.id);
+          return;
+        }
+      }
+      if (mod && !e.altKey && key === 'a' && (b || (t.selectionStart === 0 && t.selectionEnd === t.value.length))) {
+        e.preventDefault();
+        const els = elsRef.current;
+        pickLines(els[0].id, els[els.length - 1].id);
+        return;
+      }
+      if (b) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setBlock(null);
+          return;
+        }
+        if (e.key === 'Backspace' || e.key === 'Delete') {
+          e.preventDefault();
+          if (!readOnly) deleteBlock();
+          return;
+        }
+        // Copy, cut and paste arrive as clipboard events; modifier keys alone change nothing.
+        if (mod && (key === 'c' || key === 'x' || key === 'v')) return;
+        if (['Shift', 'Control', 'Meta', 'Alt'].includes(e.key)) return;
+        setBlock(null);
+      }
 
       if (mod && !e.altKey && /^[0-8]$/.test(e.key)) {
         const def = ELEMENTS.find((x) => x.key === e.key);
@@ -509,8 +607,115 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
         }, 0);
       }
     },
-    [redo, setType, suggest, undo, update],
+    [blockRange, deleteBlock, pickLines, readOnly, redo, setType, suggest, undo, update],
   );
+
+  /** The line a DOM event came from. */
+  const rowOf = (target: EventTarget | null): { index: number; id: string } | null => {
+    const row = target instanceof Element ? (target.closest('.sp-row') as HTMLElement | null) : null;
+    const id = row?.dataset.id;
+    const index = id ? elsRef.current.findIndex((e) => e.id === id) : -1;
+    return id && index >= 0 ? { index, id } : null;
+  };
+
+  // A copy of picked lines, or of one whole line, carries the element types
+  // so a paste in this or another screenplay lays them out the same.
+  const onCopy = (e: ClipboardEvent<HTMLDivElement>, cut: boolean) => {
+    const b = blockRange();
+    let lines: ScriptElement[] | null = null;
+    let whole: { index: number; id: string } | null = null;
+    if (b) lines = elsRef.current.slice(b[0], b[1] + 1);
+    else if (e.target instanceof HTMLTextAreaElement) {
+      const t = e.target;
+      whole = rowOf(t);
+      if (whole && t.value && t.selectionStart === 0 && t.selectionEnd === t.value.length) lines = [elsRef.current[whole.index]];
+    }
+    if (!lines) return;
+    e.preventDefault();
+    const clip = toClip(lines);
+    e.clipboardData.setData('text/plain', clip.plain);
+    e.clipboardData.setData('text/html', clip.html);
+    if (!cut || readOnly) return;
+    if (b) deleteBlock();
+    else if (whole) {
+      const id = whole.id;
+      update((d) => ({ ...d, elements: d.elements.map((x) => (x.id === id ? { ...x, text: '' } : x)) }));
+      pendingFocus.current = { id, pos: 0 };
+    }
+  };
+
+  const onPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const at = rowOf(e.target);
+    if (!at || !(e.target instanceof HTMLTextAreaElement)) return;
+    const plain = e.clipboardData.getData('text/plain');
+    let clip = fromClip(e.clipboardData.getData('text/html'), plain);
+    const b = blockRange();
+    if (!clip && !b) return; // ordinary text: let the line take it
+    e.preventDefault();
+    setSuggest(null);
+    setSel(null);
+    const t = e.target;
+    let focus = null as { id: string; pos: number } | null;
+    update((d) => {
+      if (b) {
+        // Pasting over picked lines replaces them.
+        const first = d.elements[b[0]];
+        const items = clip ?? (plain ? [{ id: newId(), type: first.type, text: UPPER.has(first.type) ? plain.toUpperCase() : plain }] : []);
+        const all = b[0] === 0 && b[1] === d.elements.length - 1;
+        const r = removeRange(d, b[0], b[1]);
+        if (!items.length) {
+          focus = { id: r.focusId, pos: 0 };
+          return r.doc;
+        }
+        const elements = all ? items : [...r.doc.elements.slice(0, b[0]), ...items, ...r.doc.elements.slice(b[0])];
+        const last = items[items.length - 1];
+        focus = { id: last.id, pos: last.text.length };
+        return { ...r.doc, elements };
+      }
+      const index = d.elements.findIndex((x) => x.id === at.id);
+      if (index < 0 || !clip) return d;
+      const r = pasteElements(d.elements, index, t.selectionStart, t.selectionEnd, clip);
+      focus = r.focus;
+      return { ...d, elements: r.elements };
+    });
+    setBlock(null);
+    if (focus) pendingFocus.current = focus;
+  };
+
+  // Dragging from one line onto another picks whole lines; so does Shift-click.
+  const dragFrom = useRef<string | null>(null);
+  useEffect(() => {
+    const up = () => (dragFrom.current = null);
+    window.addEventListener('mouseup', up);
+    return () => window.removeEventListener('mouseup', up);
+  }, []);
+  const onPageMouseDown = (e: MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const at = rowOf(e.target);
+    if (!at) return;
+    // Shift-click extends from the picked lines, or from the line you're in.
+    const from = blockRef.current?.anchor ?? rowOf(document.activeElement)?.id;
+    if (e.shiftKey && from && from !== at.id) {
+      e.preventDefault();
+      pickLines(from, at.id);
+      return;
+    }
+    setBlock(null);
+    dragFrom.current = at.id;
+  };
+  const onPageMouseOver = (e: MouseEvent<HTMLDivElement>) => {
+    if (!dragFrom.current || !(e.buttons & 1)) return;
+    const at = rowOf(e.target);
+    if (!at) return;
+    if (at.id === dragFrom.current) {
+      if (blockRef.current) setBlock(null);
+      return;
+    }
+    if (blockRef.current?.focus === at.id) return;
+    window.getSelection()?.removeAllRanges();
+    pickLines(dragFrom.current, at.id);
+  };
 
   const onFocus = useCallback((i: number) => {
     setCurrent(i);
@@ -530,7 +735,15 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
 
   return (
     <div className="sp-editor">
-      <div className="sp-page" ref={pageRef}>
+      <div
+        className={`sp-page${picked ? ' picking' : ''}`}
+        ref={pageRef}
+        onCopy={(e) => onCopy(e, false)}
+        onCut={(e) => onCopy(e, true)}
+        onPaste={onPaste}
+        onMouseDown={onPageMouseDown}
+        onMouseOver={onPageMouseOver}
+      >
         {els.map((el, i) => (
           <Row
             key={el.id}
@@ -541,6 +754,7 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
             sceneNo={scenes.get(el.id)}
             hasShot={anchored.has(el.id)}
             lit={(!!hoverShot && blocks.get(el.id) === hoverShot) || (!!openShot && blocks.get(el.id) === openShot)}
+            picked={!!picked && i >= picked[0] && i <= picked[1]}
             onHover={onHoverRow}
             onOpenShot={onOpenShot}
             onText={onText}
