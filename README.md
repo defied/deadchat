@@ -232,20 +232,13 @@ Interactive requests never wait on batch work. Pause and resume from the tab, or
 
 1. Put the downloads, unzipped, in `/srv/ufo-files` on the node (192.168.0.8). Subfolders become
    collection names, e.g. `war.gov/release-09/`, `nara/rg-615/`.
-2. Create an API token under **API access**, for an account with the API and UFO files tabs. The
-   worker uses it to call the gateway.
-3. Create the secret. It isn't in git and isn't pruned by ArgoCD:
-   ```bash
-   PW=$(openssl rand -hex 24)
-   kubectl -n deadchat create secret generic deadchat-ufo-secret \
-     --from-literal=POSTGRES_PASSWORD="$PW" \
-     --from-literal=UFO_DATABASE_URL="postgres://ufo:$PW@ufo-postgres:5432/ufo" \
-     --from-literal=UFO_GATEWAY_TOKEN="dc_live_..." \
-     --dry-run=client -o yaml \
-   | kubectl annotate --local -f - argocd.argoproj.io/sync-options=Prune=false -o yaml \
-   | kubectl apply -f -
-   kubectl -n deadchat rollout restart deploy/deadchat-backend deploy/deadchat-ufo-worker
-   ```
+2. Nothing else to create: on its first sync ArgoCD runs the `ufo-secret-maker` job, which makes
+   `deadchat-ufo-secret` (random Postgres password, database URL, and an internal token the worker
+   uses to call the gateway). It never changes an existing secret, because the database on disk
+   was set up with that password. The database lives in `/opt/deadchat-ufo/postgres` on the node and
+   survives restarts and redeploys. To start over, delete that folder **and** the secret.
+3. Check: `kubectl -n deadchat get secret deadchat-ufo-secret` and
+   `kubectl -n deadchat get pods -l app.kubernetes.io/name=ufo-postgres` (Running, 1/1).
 4. Pull the models on the GPU box: `ollama pull qwen3-vl:8b` and `ollama pull qwen3-embedding:0.6b`
    (`qwen3.8:27b` is already the chat default). To use a dedicated OCR model in LM Studio instead
    (dots.mocr, olmOCR-2, PaddleOCR-VL), load it there and set `UFO_OCR_MODEL` to its id in
