@@ -2,7 +2,7 @@
 #   uv pip install --index-url https://download.pytorch.org/whl/cu128 torch torchaudio
 # then install the rest of this file. torch>=2.9 also needs the `codec` extra
 # below (torchcodec) for audio IO - coqui-tts[codec] pulls it in.
-fastapi>=0.115,<0.116
+fastapi>=0.168.1,<0.169
 uvicorn[standard]>=0.32,<0.33
 python-multipart>=0.0.9
 coqui-tts[codec]>=0.27,<0.28
