@@ -14,18 +14,18 @@
   "dependencies": {
     "astronomy-engine": "^2.1.19",
     "bcryptjs": "^2.4.3",
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "dicom-parser": "^1.8.21",
     "dotenv": "^16.4.7",
     "express": "^4.21.1",
     "jsonwebtoken": "^9.0.2",
     "multer": "^1.4.5-lts.1",
-    "node-cron": "^4.2.1",
+    "node-cron": "^4.6.0",
     "pg": "^8.23.1",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.6",
     "uuid": "^11.0.3",
-    "ws": "^8.18.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
@@ -35,10 +35,10 @@
     "@types/jsonwebtoken": "^9.0.7",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.10.0",
-    "@types/node-cron": "^3.0.11",
+    "@types/node-cron": "^4.6.0",
     "@types/pg": "^8.23.1",
     "@types/uuid": "^10.0.0",
-    "@types/ws": "^8.5.13",
+    "@types/ws": "^8.18.2",
     "nodemon": "^3.1.7",
     "ts-node": "^10.9.2",
     "typescript": "^5.7.2"
