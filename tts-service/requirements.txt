@@ -10,5 +10,5 @@ coqui-tts[codec]>=0.27,<0.28
 # breaks on transformers 5.x (removed isin_mps_friendly from pytorch_utils) -
 # pin to the last known-good 4.x line. Confirmed working combo as of this
 # writing: transformers 4.57.6 + coqui-tts 0.27.5 + torch/torchaudio 2.11+cu128.
-transformers>=4.57,<5
+transformers>=5.27.1,<6
 soundfile>=0.12
