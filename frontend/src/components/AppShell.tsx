@@ -14,7 +14,7 @@ import {
   Menu,
   MessageSquare,
   Shield,
-  Skull, ScrollText, Stethoscope } from 'lucide-react';
+  Skull, ScrollText, Stethoscope, Telescope } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { canUse, type TabId } from '../tabs';
 import wsManager from '../api/ws';
@@ -44,6 +44,7 @@ const GROUPS: Array<{ label: string; items: NavDef[]; admin?: boolean }> = [
       { tab: 'social', to: '/social', label: 'Social Media', icon: <Megaphone size={17} />, hint: 'AI influencers: personas, portfolios and posting' },
       { tab: 'screenplays', to: '/screenplays', label: 'Screenplay', icon: <ScrollText size={17} />, hint: 'Write scripts; generate shots from examples, characters, props' },
       { tab: 'cases', to: '/cases', label: 'Medical cases', icon: <Stethoscope size={17} />, hint: 'Case evidence (DICOM, cine, labs, reports) and presenting' },
+      { tab: 'ufo', to: '/ufo', label: 'UFO files', icon: <Telescope size={17} />, hint: 'Government UAP/UFO records: cases, links, sky checks' },
     ],
   },
   {

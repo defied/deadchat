@@ -1,0 +1,396 @@
+// UFO files end to end: real Postgres + pgvector, real files (PDFs, a scanned page, a duplicate,
+// a video), a fake model gateway and a fake tracker. Runs the whole pipeline, then the tab API and
+// the MCP endpoint. Skipped unless UFO_TEST_DATABASE_URL points at a disposable database.
+
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import http from 'http';
+import { execFileSync } from 'child_process';
+import type { AddressInfo } from 'net';
+import sharp from 'sharp';
+
+const PG = process.env.UFO_TEST_DATABASE_URL;
+const skip = !PG && 'set UFO_TEST_DATABASE_URL to a disposable Postgres database with pgvector';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'deadchat-ufo-'));
+const dataDir = path.join(tmp, 'data');
+process.env.DB_PATH = path.join(tmp, 'test.db');
+process.env.MEDIA_DIR = path.join(tmp, 'media');
+process.env.UFO_DATA_DIR = dataDir;
+process.env.UFO_CACHE_DIR = path.join(tmp, 'cache');
+process.env.UFO_GATEWAY_TOKEN = 'dc_live_test';
+process.env.UFO_EMBED_PAGES = 'true';
+process.env.UFO_TEXT_LAYER_MIN_CHARS = '50'; // the test PDFs have short pages
+if (PG) process.env.UFO_DATABASE_URL = PG;
+
+const WASHINGTON_A =
+  'MEMORANDUM FOR THE RECORD. At 2340 EDT on 19 July 1952 radar operators at Washington National Airport observed seven ' +
+  'unidentified targets. Two pilots reported bright orange lights moving at high speed which then hovered over the Capitol. ' +
+  'The objects were visible for approximately 15 minutes. No sound was heard.';
+const WASHINGTON_B =
+  'Andrews AFB tower log, 19 July 1952. At 2345 EDT tower operators at Andrews Air Force Base saw a bright orange light ' +
+  'hovering to the south, which then moved away at high speed. Radar at Washington National confirmed several targets.';
+const HOLLOMAN =
+  'Holloman AFB, New Mexico. On 4 March 1957 at 2115 MST an observer saw a green fireball descending slowly in the west ' +
+  'for about 4 seconds. Conclusion: meteor.';
+
+// ---------- fake gateway (OpenAI-compatible) and tracker ----------
+
+function bagVector(text: string): number[] {
+  const v = new Array(64).fill(0);
+  for (const w of text.toLowerCase().match(/[a-z]{4,}/g) ?? []) {
+    let h = 0;
+    for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    v[h % 64] += 1;
+  }
+  const n = Math.hypot(...v) || 1;
+  return v.map((x) => x / n);
+}
+
+function incidentFor(raw: string): unknown[] {
+  const window = raw.replace(/\s+/g, ' '); // text layers wrap lines anywhere
+  const out: unknown[] = [];
+  const page = (needle: string) => Number((window.split(needle)[0].match(/\[\[page (\d+)\]\](?![\s\S]*\[\[page)/) ?? [])[1] ?? 1);
+  if (window.includes('Washington National Airport observed')) {
+    out.push({
+      title: 'Radar and visual sightings over Washington',
+      summary: 'Seven radar targets and orange lights over the Capitol.',
+      date_time: '1952-07-19T23:40', timezone: 'America/New_York', date_as_written: '2340 EDT on 19 July 1952',
+      location: 'Washington National Airport', lat: 38.85, lon: -77.04, object_count: 7, color: 'orange',
+      movement: 'high speed, then hovered', duration_seconds: 900, sound: 'none', shape: 'saucer',
+      evidence: {
+        date_time: { quote: 'At 2340 EDT on 19 July 1952', page: page('At 2340') },
+        location: { quote: 'radar operators at Washington National Airport', page: page('radar operators') },
+        object_count: { quote: 'observed seven unidentified targets', page: page('observed seven') },
+        color: { quote: 'bright orange lights', page: page('bright orange lights') },
+        movement: { quote: 'moving at high speed which then hovered over the Capitol', page: page('moving at high') },
+        duration_seconds: { quote: 'visible for approximately 15 minutes', page: page('visible for') },
+        sound: { quote: 'No sound was heard', page: page('No sound') },
+        shape: { quote: 'a classic saucer with a dome on top', page: 1 },
+      },
+    });
+  }
+  if (window.includes('Andrews Air Force Base')) {
+    out.push({
+      title: 'Andrews AFB tower sighting',
+      summary: 'Tower saw an orange light hovering, then leaving at high speed.',
+      date_time: '1952-07-19T23:45', timezone: 'America/New_York', location: 'Andrews Air Force Base', lat: 38.81, lon: -76.87,
+      color: 'orange', movement: 'hovering, then moved away at high speed',
+      evidence: {
+        date_time: { quote: 'At 2345 EDT', page: 1 },
+        location: { quote: 'tower operators at Andrews Air Force Base', page: 1 },
+        color: { quote: 'a bright orange light', page: 1 },
+        movement: { quote: 'hovering to the south, which then moved away at high speed', page: 1 },
+      },
+    });
+  }
+  if (window.includes('Holloman')) {
+    out.push({
+      title: 'Green fireball at Holloman', date_time: '1957-03-04T21:15', timezone: 'America/Denver', location: 'Holloman AFB, New Mexico',
+      lat: 32.85, lon: -106.1, color: 'green', duration_seconds: 4, official_explanation: 'meteor',
+      evidence: {
+        date_time: { quote: 'On 4 March 1957 at 2115 MST', page: 1 },
+        location: { quote: 'Holloman AFB, New Mexico', page: 1 },
+        color: { quote: 'saw a green fireball', page: 1 },
+        duration_seconds: { quote: 'for about 4 seconds', page: 1 },
+        official_explanation: { quote: 'Conclusion: meteor', page: 1 },
+      },
+    });
+  }
+  return out;
+}
+
+const calls: string[] = [];
+let gateway: http.Server;
+let tracker: http.Server;
+
+function body(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+  return new Promise((resolve) => {
+    let s = '';
+    req.on('data', (c) => (s += c));
+    req.on('end', () => resolve(JSON.parse(s || '{}')));
+  });
+}
+
+async function startFakes(): Promise<void> {
+  gateway = http.createServer(async (req, res) => {
+    const b = await body(req);
+    assert.equal(req.headers.authorization, 'Bearer dc_live_test');
+    const reply = (o: unknown) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(o));
+    };
+    if (req.url === '/v1/embeddings') {
+      calls.push(`embed:${req.headers['x-deadchat-priority'] ?? 'interactive'}`);
+      return reply({ data: (b.input as string[]).map((t, index) => ({ index, embedding: bagVector(t) })) });
+    }
+    const msgs = b.messages as Array<{ role: string; content: unknown }>;
+    const user = msgs[msgs.length - 1].content;
+    const text = typeof user === 'string' ? user : (user as Array<{ type: string; text?: string }>).find((p) => p.type === 'text')?.text ?? '';
+    const hasImage = typeof user !== 'string';
+    let out = '';
+    if (hasImage && text.startsWith('Transcribe')) {
+      calls.push(`ocr:${b.model}`);
+      out = WASHINGTON_B;
+    } else if (hasImage) {
+      calls.push(`vision:${b.model}`);
+      out = 'Infrared footage. One bright point moves left to right across the frame at steady speed.';
+    } else if (msgs[0].role === 'system' && String(msgs[0].content).includes('declassified government records')) {
+      calls.push(`extract:${b.model}`);
+      out = '```json\n' + JSON.stringify({ incidents: incidentFor(text) }) + '\n```';
+    }
+    reply({ choices: [{ message: { content: out } }] });
+  });
+  tracker = http.createServer(async (req, res) => {
+    const b = await body(req);
+    calls.push(`track:${b.path}`);
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({
+      width: 320, height: 240, fps: 10, stabilized: true,
+      tracks: [{ id: 1, points: Array.from({ length: 30 }, (_, i) => ({ t: i / 10, x: 20 + i * 9, y: 120 })) }],
+    }));
+  });
+  for (const s of [gateway, tracker]) await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
+  process.env.UFO_GATEWAY_URL = `http://127.0.0.1:${(gateway.address() as AddressInfo).port}`;
+  process.env.UFO_TRACKER_URL = `http://127.0.0.1:${(tracker.address() as AddressInfo).port}`;
+}
+
+// ---------- test files ----------
+
+async function makeFiles(): Promise<void> {
+  const py = (code: string) => execFileSync('python3', ['-c', code], { stdio: 'pipe' });
+  fs.mkdirSync(path.join(dataDir, 'war.gov', 'release-01'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'nara', 'rg-341'), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'videos'), { recursive: true });
+  const pdf = (file: string, pages: string[]) =>
+    py(`
+from reportlab.lib.pagesizes import letter
+from reportlab.pdfgen import canvas
+import textwrap, json
+c = canvas.Canvas(${JSON.stringify(file)}, pagesize=letter)
+for p in json.loads(${JSON.stringify(JSON.stringify(pages))}):
+    y = 740
+    for line in textwrap.wrap(p, 90):
+        c.drawString(40, y, line); y -= 14
+    c.showPage()
+c.save()`);
+  const memo = path.join(dataDir, 'war.gov', 'release-01', 'washington-1952.pdf');
+  pdf(memo, ['HEADQUARTERS AIR DEFENSE COMMAND. SUBJECT: Unidentified Aerial Objects. Routing and distribution list for the attached report, see next page for details. '.repeat(2), WASHINGTON_A]);
+  fs.copyFileSync(memo, path.join(dataDir, 'nara', 'rg-341', 'copy-of-washington-1952.pdf'));
+  pdf(path.join(dataDir, 'nara', 'rg-341', 'holloman-1957.pdf'), [HOLLOMAN + ' '.repeat(10) + 'Reported to ATIC by the base intelligence officer the following morning.']);
+  // A scanned page: an image with no text layer, so it needs OCR.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400"><rect width="900" height="400" fill="white"/>` +
+    ['ANDREWS AFB TOWER LOG', '19 JULY 1952', 'BRIGHT ORANGE LIGHT HOVERING TO THE SOUTH']
+      .map((t, i) => `<text x="30" y="${60 + i * 40}" font-size="24" font-family="sans-serif">${t}</text>`).join('') + '</svg>';
+  await sharp(Buffer.from(svg)).png().toFile(path.join(dataDir, 'nara', 'rg-341', 'andrews-tower-log.png'));
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=320x240:d=3:r=10', '-vf', "drawbox=x='20+t*90':y=110:w=8:h=8:c=white:t=fill", '-pix_fmt', 'yuv420p', '-y', path.join(dataDir, 'videos', 'flir-01.mp4')]);
+  fs.writeFileSync(path.join(dataDir, 'nara', 'bulk.zip'), 'not really a zip');
+}
+
+// ---------- the run ----------
+
+/* eslint-disable @typescript-eslint/no-require-imports */
+let base = '';
+let server: http.Server;
+let adminAuth = '';
+let apiToken = '';
+
+before(async () => {
+  if (skip) return;
+  const { Client } = require('pg') as typeof import('pg');
+  const c = new Client({ connectionString: PG });
+  await c.connect();
+  await c.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+  await c.end();
+  await makeFiles();
+  await startFakes();
+  const { runMigrations } = require('../../db/migrate') as typeof import('../../db/migrate');
+  runMigrations();
+  const app = (require('../../app') as typeof import('../../app')).default;
+  server = app.listen(0);
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const db = (require('../../db/connection') as typeof import('../../db/connection')).default;
+  const { signAccessToken } = require('../auth') as typeof import('../auth');
+  const { createToken } = require('../apiTokens') as typeof import('../apiTokens');
+  const id = Number(db.prepare("INSERT INTO users (username, email, password_hash, role) VALUES ('mulder', 'm@t', 'x', 'admin')").run().lastInsertRowid);
+  adminAuth = `Bearer ${signAccessToken({ id, username: 'mulder', role: 'admin' })}`;
+  apiToken = createToken(id, 'mcp').token;
+});
+
+after(async () => {
+  if (skip) return;
+  server?.close();
+  gateway?.close();
+  tracker?.close();
+  const { closePool } = require('./db') as typeof import('./db');
+  await closePool();
+});
+
+async function drain(): Promise<{ ran: number; failed: Array<{ stage: string; error: string }> }> {
+  const { claim, done, failed, STAGES } = require('./tasks') as typeof import('./tasks');
+  const { runStage } = require('./pipeline') as typeof import('./pipeline');
+  const { q } = require('./db') as typeof import('./db');
+  let ran = 0;
+  for (;;) {
+    const t = await claim(STAGES);
+    if (!t) break;
+    ran++;
+    try {
+      await runStage(t.stage, t.ref_id);
+      await done(t.id);
+    } catch (e) {
+      await failed({ ...t, attempts: 3 }, (e as Error).message);
+    }
+  }
+  return { ran, failed: await q('SELECT stage, error FROM tasks WHERE status = \'failed\'') };
+}
+
+test('pipeline: scan → register → split/OCR → extract → embed → link → sky → media/track', { skip }, async () => {
+  const { migrate, q, one } = require('./db') as typeof import('./db');
+  const { startScan } = require('./store') as typeof import('./store');
+  await migrate();
+  await startScan();
+  const r = await drain();
+  assert.deepEqual(r.failed, []);
+
+  const sources = await q<{ path: string; kind: string; status: string; duplicate_of: number | null }>('SELECT path, kind, status, duplicate_of FROM sources ORDER BY path');
+  assert.deepEqual(sources.map((s) => s.path), [
+    'nara/rg-341/andrews-tower-log.png', 'nara/rg-341/copy-of-washington-1952.pdf', 'nara/rg-341/holloman-1957.pdf',
+    'videos/flir-01.mp4', 'war.gov/release-01/washington-1952.pdf',
+  ]);
+  const dup = sources.find((s) => s.path.includes('copy-of'))!;
+  const orig = sources.find((s) => s.path.startsWith('war.gov'))!;
+  // Whichever of the two identical files registered first is kept; the other is a duplicate.
+  assert.equal([dup, orig].filter((s) => s.duplicate_of !== null).length, 1);
+
+  // PDF text layers were used, the scanned PNG was OCR'd.
+  const pages = await q<{ path: string; text_from: string }>('SELECT s.path, p.text_from FROM pages p JOIN sources s ON s.id = p.source_id ORDER BY 1, p.page_no');
+  assert.ok(pages.filter((p) => p.path.endsWith('.pdf')).every((p) => p.text_from === 'text-layer'));
+  assert.equal(pages.find((p) => p.path.endsWith('.png'))!.text_from, 'ocr');
+  assert.equal(calls.filter((c) => c.startsWith('ocr:')).length, 1);
+
+  const cases = await q<{ id: number; title: string; occurred_at: Date; unverified_fields: string[]; embedding: string | null }>('SELECT id::int, title, occurred_at, unverified_fields, embedding FROM cases ORDER BY title');
+  assert.deepEqual(cases.map((c) => c.title), ['Andrews AFB tower sighting', 'Green fireball at Holloman', 'Radar and visual sightings over Washington']);
+  const wash = cases.find((c) => c.title.startsWith('Radar'))!;
+  assert.equal(new Date(wash.occurred_at).toISOString(), '1952-07-20T03:40:00.000Z');
+  assert.deepEqual(wash.unverified_fields, ['shape'], 'the invented "saucer" quote is flagged');
+  assert.ok(cases.every((c) => c.embedding));
+
+  // The two Washington reports from different agencies are linked as one incident.
+  const links = await q<{ kind: string; reason: string }>('SELECT kind, reason FROM case_links');
+  assert.equal(links.length, 1);
+  assert.equal(links[0].kind, 'same_incident');
+  assert.match(links[0].reason, /same day, \d+ km apart/);
+
+  const sky = await one<{ result: { sky: string; visible: unknown[] } }>('SELECT result FROM known_checks WHERE case_id = $1', [wash.id]);
+  assert.equal(sky!.result.sky, 'night');
+
+  const media = await one<{ description: string; features: Array<{ summary: string }>; duration_s: number }>('SELECT description, features, duration_s FROM media');
+  assert.match(media!.description, /Infrared/);
+  assert.ok(Math.abs(media!.duration_s - 3) < 0.2);
+  assert.match(media!.features[0].summary, /straight path, steady speed/);
+
+  // Every model call from the pipeline was marked as batch work.
+  assert.ok(calls.filter((c) => c.startsWith('embed:')).every((c) => c === 'embed:batch'));
+
+  // Re-running is safe: a second scan finds nothing new.
+  await startScan();
+  const again = await drain();
+  assert.equal(again.ran, 1);
+});
+
+test('tab API: status, search, case detail with evidence, page text and image, timeline', { skip }, async () => {
+  const get = async (p: string) => {
+    const r = await fetch(`${base}${p}`, { headers: { Authorization: adminAuth } });
+    assert.equal(r.status, 200, `${p}: ${r.status}`);
+    return r;
+  };
+  const status = (await (await get('/api/ufo/status')).json()) as { totals: { cases: number; duplicates: number }; archivesToExtract: number };
+  assert.equal(status.totals.cases, 3);
+  assert.equal(status.totals.duplicates, 1);
+  assert.equal(status.archivesToExtract, 1);
+
+  const found = (await (await get('/api/ufo/cases?q=orange')).json()) as { total: number; cases: Array<{ id: number; title: string }> };
+  assert.equal(found.total, 2);
+  const semantic = (await (await get('/api/ufo/cases?q=green%20fireball%20meteor&semantic=1&limit=1')).json()) as { cases: Array<{ title: string }> };
+  assert.equal(semantic.cases[0].title, 'Green fireball at Holloman');
+  assert.ok(calls.includes('embed:interactive'), 'searches skip the batch queue');
+  const dated = (await (await get('/api/ufo/cases?from=1957-01-01')).json()) as { total: number };
+  assert.equal(dated.total, 1);
+  const near = (await (await get('/api/ufo/cases?lat=38.9&lon=-77&km=50')).json()) as { cases: unknown[] };
+  assert.equal(near.cases.length, 2);
+
+  const wash = found.cases.find((c) => c.title.startsWith('Radar'))!;
+  const detail = (await (await get(`/api/ufo/cases/${wash.id}`)).json()) as {
+    evidence: Record<string, { quote: string; page: number; verified: boolean }>;
+    links: Array<{ kind: string; title: string }>;
+    knownChecks: Array<{ kind: string }>;
+    source_id: number;
+  };
+  assert.equal(detail.evidence.color.verified, true);
+  assert.equal(detail.evidence.color.page, 2);
+  assert.equal(detail.links[0].title, 'Andrews AFB tower sighting');
+  assert.equal(detail.knownChecks[0].kind, 'astronomy');
+
+  const page = (await (await get(`/api/ufo/sources/${detail.source_id}/pages/2`)).json()) as { text: string; text_from: string };
+  assert.match(page.text, /bright orange\s+lights/);
+  const img = await get(`/api/ufo/sources/${detail.source_id}/pages/2/image`);
+  assert.equal(img.headers.get('content-type'), 'image/png');
+
+  const hits = (await (await get('/api/ufo/search/pages?q=fireball')).json()) as Array<{ snippet: string }>;
+  assert.match(hits[0].snippet, /«fireball»/);
+  const tl = (await (await get('/api/ufo/timeline')).json()) as Array<{ year: number; n: number }>;
+  assert.deepEqual(tl, [{ year: 1952, n: 2 }, { year: 1957, n: 1 }]);
+
+  // Users without the tab are turned away.
+  const db = (require('../../db/connection') as typeof import('../../db/connection')).default;
+  const { signAccessToken } = require('../auth') as typeof import('../auth');
+  const uid = Number(db.prepare("INSERT INTO users (username, email, password_hash, role, tabs) VALUES ('scully', 's@t', 'x', 'user', '[\"chat\"]')").run().lastInsertRowid);
+  const r = await fetch(`${base}/api/ufo/status`, { headers: { Authorization: `Bearer ${signAccessToken({ id: uid, username: 'scully', role: 'user' })}` } });
+  assert.equal(r.status, 403);
+});
+
+test('MCP endpoint: initialize, list tools, search and read a case, link cases; auth and origin checks', { skip }, async () => {
+  const rpc = async (msg: unknown, headers: Record<string, string> = {}) =>
+    fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', ...headers },
+      body: JSON.stringify(msg),
+    });
+  const init = (await (await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } })).json()) as { result: { serverInfo: { name: string } } };
+  assert.equal(init.result.serverInfo.name, 'deadchat-ufo-files');
+  assert.equal((await rpc({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202);
+
+  const call = async (name: string, args: unknown) => {
+    const r = (await (await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } })).json()) as { result: { content: Array<{ text: string }>; isError: boolean } };
+    assert.equal(r.result.isError, false, r.result.content[0].text);
+    return JSON.parse(r.result.content[0].text);
+  };
+  const res = await call('search_cases', { query: 'Holloman' });
+  assert.equal(res.cases[0].title, 'Green fireball at Holloman');
+  const c = await call('get_case', { id: res.cases[0].id });
+  assert.equal(c.official_explanation, 'meteor');
+  const page = await call('get_page', { source_id: c.source_id, page: 1 });
+  assert.match(page.text, /green fireball/);
+  const docs = await call('search_documents', { query: 'tower log' });
+  assert.ok(docs.length >= 1);
+  const all = await call('search_cases', {});
+  const others = all.cases.filter((x: { id: number }) => x.id !== c.id);
+  assert.deepEqual(await call('link_cases', { case_a: c.id, case_b: others[0].id, kind: 'similar', reason: 'test' }), { ok: true });
+  const linked = await call('get_case', { id: c.id });
+  assert.equal(linked.links[0].created_by, 'mcp:mulder');
+  const media = await call('list_media', {});
+  const cmp = await call('compare_trajectories', { media_id: media[0].id });
+  assert.equal(cmp.matches.length, 0);
+
+  const batch = (await (await rpc([{ jsonrpc: '2.0', id: 7, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/x' }])).json()) as unknown[];
+  assert.equal(batch.length, 1);
+  assert.equal((await rpc({ jsonrpc: '2.0', id: 1, method: 'ping' }, { Origin: 'https://evil.example' })).status, 403);
+  assert.equal((await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+  assert.equal((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${apiToken}` } })).status, 405);
+});
+/* eslint-enable @typescript-eslint/no-require-imports */

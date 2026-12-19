@@ -14,6 +14,7 @@ import { logUsage } from '../services/usage';
 import { listBackends, requestHasImages, routeApiRequest, runWithBackendUrl } from '../services/ollamaBackends';
 import { getModelCapabilities } from '../services/chatModels';
 import { openAiBackendModels, routeOpenAiModel } from '../services/openaiBackends';
+import { gpuPriority } from '../services/gpuPriority';
 
 const router = Router();
 const auth = authenticateApiToken;
@@ -246,23 +247,23 @@ router.post('/api/show', auth, byModel, (req, res) => {
   proxyJson('/api/show', 'POST', req.body, res);
 });
 
-router.post('/api/chat', auth, byModelWithFallback, (req, res) => {
+router.post('/api/chat', auth, gpuPriority, byModelWithFallback, (req, res) => {
   const body = { ...req.body, options: mergeOptions(req.body?.model, req.body?.options) };
   if (body.options === undefined) delete body.options;
   proxyStream('/api/chat', body, req, res);
 });
 
-router.post('/api/generate', auth, byModelWithFallback, (req, res) => {
+router.post('/api/generate', auth, gpuPriority, byModelWithFallback, (req, res) => {
   const body = { ...req.body, options: mergeOptions(req.body?.model, req.body?.options) };
   if (body.options === undefined) delete body.options;
   proxyStream('/api/generate', body, req, res);
 });
 
-router.post('/api/embeddings', auth, byModel, (req, res) => {
+router.post('/api/embeddings', auth, gpuPriority, byModel, (req, res) => {
   proxyJson('/api/embeddings', 'POST', req.body, res);
 });
 
-router.post('/api/embed', auth, byModel, (req, res) => {
+router.post('/api/embed', auth, gpuPriority, byModel, (req, res) => {
   proxyJson('/api/embed', 'POST', req.body, res);
 });
 
@@ -273,7 +274,7 @@ router.post('/api/embed', auth, byModel, (req, res) => {
  * serves goes there, unchanged except for the backend's own model id. Anything else continues to
  * the Ollama routing (byModelWithFallback).
  */
-function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions') {
+function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions' | '/embeddings') {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const route = routeOpenAiModel(typeof req.body?.model === 'string' ? req.body.model : null);
     if (!route) { next(); return; }
@@ -358,19 +359,19 @@ router.get('/v1/models', auth, async (_req, res) => {
   }
 });
 
-router.post('/v1/chat/completions', auth, toOpenAiBackend('/chat/completions'), byModelWithFallback, (req, res) => {
+router.post('/v1/chat/completions', auth, gpuPriority, toOpenAiBackend('/chat/completions'), byModelWithFallback, (req, res) => {
   const serverOptions = req.body?.model ? getOptionsForModel(req.body.model) : {};
   const body = { ...serverOptions, ...req.body };
   proxyStream('/v1/chat/completions', body, req, res);
 });
 
-router.post('/v1/completions', auth, toOpenAiBackend('/completions'), byModelWithFallback, (req, res) => {
+router.post('/v1/completions', auth, gpuPriority, toOpenAiBackend('/completions'), byModelWithFallback, (req, res) => {
   const serverOptions = req.body?.model ? getOptionsForModel(req.body.model) : {};
   const body = { ...serverOptions, ...req.body };
   proxyStream('/v1/completions', body, req, res);
 });
 
-router.post('/v1/embeddings', auth, byModel, (req, res) => {
+router.post('/v1/embeddings', auth, gpuPriority, toOpenAiBackend('/embeddings'), byModel, (req, res) => {
   proxyJson('/v1/embeddings', 'POST', req.body, res);
 });
 

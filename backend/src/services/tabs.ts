@@ -15,6 +15,7 @@ export const TABS = [
   { id: 'social', label: 'Social Media' },
   { id: 'screenplays', label: 'Screenplay' },
   { id: 'cases', label: 'Medical cases' },
+  { id: 'ufo', label: 'UFO files' },
   { id: 'api', label: 'API access' },
 ] as const;
 

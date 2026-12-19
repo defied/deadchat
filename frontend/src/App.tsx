@@ -19,6 +19,7 @@ const ScreenplaysPage = lazy(() => import('./pages/ScreenplaysPage').then((m) =>
 const ScreenplayPage = lazy(() => import('./pages/ScreenplayPage').then((m) => ({ default: m.ScreenplayPage })));
 const CasesPage = lazy(() => import('./pages/CasesPage').then((m) => ({ default: m.CasesPage })));
 const CasePage = lazy(() => import('./pages/CasePage').then((m) => ({ default: m.CasePage })));
+const UfoPage = lazy(() => import('./pages/UfoPage').then((m) => ({ default: m.UfoPage })));
 const TokensPage = lazy(() => import('./pages/TokensPage').then((m) => ({ default: m.TokensPage })));
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage })));
@@ -85,6 +86,8 @@ export function App() {
             <Route path="/cases" element={<TabRoute tab="cases"><Page><CasesPage /></Page></TabRoute>} />
             <Route path="/cases/:id" element={<Navigate to="overview" replace />} />
             <Route path="/cases/:id/:tab" element={<TabRoute tab="cases"><Page><CasePage /></Page></TabRoute>} />
+            <Route path="/ufo" element={<Navigate to="/ufo/cases" replace />} />
+            <Route path="/ufo/:tab" element={<TabRoute tab="ufo"><Page><UfoPage /></Page></TabRoute>} />
             <Route path="/tokens" element={<TabRoute tab="api"><Page><TokensPage /></Page></TabRoute>} />
             <Route
               path="/admin/:tab?"

@@ -1,3 +1,4 @@
+import { gpuPriority } from '../services/gpuPriority';
 import { Router, Request, Response } from 'express';
 import { authenticateApiToken } from '../middleware/apiToken';
 import { routeApiRequest } from '../services/ollamaBackends';
@@ -59,7 +60,7 @@ async function* parseOllamaNdjson(
   }
 }
 
-router.post('/v1/messages', authenticateApiToken, async (req: Request, res: Response): Promise<void> => {
+router.post('/v1/messages', authenticateApiToken, gpuPriority, async (req: Request, res: Response): Promise<void> => {
   const started = Date.now();
   let promptTokens = 0;
   let evalTokens = 0;

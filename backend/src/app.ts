@@ -27,6 +27,8 @@ import schedulesRoutes from './routes/schedules';
 import comfyuiRoutes from './routes/comfyui';
 import publicMediaRoutes from './routes/publicMedia';
 import socialOAuthRoutes from './routes/socialOAuth';
+import ufoRoutes from './routes/ufo';
+import mcpRoutes from './routes/mcp';
 
 const app = express();
 
@@ -68,6 +70,8 @@ app.use('/api/oauth', socialOAuthRoutes);
 // web routes below.
 app.use(publicApiRoutes);
 app.use(anthropicCompatRoutes);
+// MCP server for the UFO files (API-token-authed, like the routes above).
+app.use(mcpRoutes);
 
 // API routes
 app.use('/api/auth', authRoutes);
@@ -86,6 +90,7 @@ app.use('/api/media', mediaRoutes);
 app.use('/api/influencers', requireTab('social'), influencerRoutes);
 app.use('/api/screenplays', requireTab('screenplays'), screenplayRoutes);
 app.use('/api/cases', requireTab('cases'), caseRoutes);
+app.use('/api/ufo', requireTab('ufo'), ufoRoutes);
 app.use('/api/providers', providersRoutes);
 app.use('/api/schedules', schedulesRoutes);
 app.use('/api/comfyui', comfyuiRoutes);

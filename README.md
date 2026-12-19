@@ -201,6 +201,78 @@ Music needs the ACE-Step checkpoint on the GPU box: `ace_step_v1_3.5b.safetensor
   - **Combined report:** merges everything, naming which model reported each finding and where the models disagree.
   - **Timing:** each stage shows progress, elapsed time and an estimate (this run's pace, then earlier runs, then defaults). Runs can be canceled and resume after a restart. The model stays loaded during a run and is unloaded afterwards so ComfyUI gets the GPU back.
 
+## UFO files
+
+The **UFO files** tab (`/ufo`) turns the released government UAP/UFO records (war.gov/ufo batches,
+National Archives collections) into searchable, cross-linked cases. Each case field shows the quote
+and page it came from. If the quote isn't in the transcript, the field is marked unverified.
+
+**Pipeline** (`deadchat-ufo-worker`, its own Deployment, queue in Postgres):
+
+1. Scan the data folder and hash each file; identical files are kept once.
+2. Split documents into pages. A PDF page uses its own text layer when it has one; anything else is
+   OCR'd with `UFO_OCR_MODEL`.
+3. Extract incidents with `UFO_EXTRACT_MODEL`, check every quote against the page, and convert local
+   times to UTC.
+4. Embed pages and cases with `UFO_EMBED_MODEL` for meaning-based search.
+5. Link cases across documents. *same incident* means same day, within 150 km, with loosely similar
+   descriptions. *similar* means closely similar descriptions.
+6. Check the sky at the case's time and place: Moon, planets and bright stars, plus which of them
+   lie near a reported bearing.
+7. Describe videos and photos with `UFO_VISION_MODEL`, and track objects in videos with
+   [`deploy/gpu-box/ufo-vision`](deploy/gpu-box/ufo-vision/README.md) (camera motion removed).
+
+Every model call goes through deadchat's own gateway (`/v1/chat/completions`, `/v1/embeddings`), so
+it uses the normal Ollama / LM Studio routing and failover. Calls are marked
+`X-DeadChat-Priority: batch`, which makes them wait while anyone is chatting (and for 20 s after,
+`BATCH_QUIET_MS`), while a ComfyUI render runs, or while a screenplay AI call holds the GPU.
+Interactive requests never wait on batch work. Pause and resume from the tab, or through MCP.
+
+**One-time setup**
+
+1. Put the downloads, unzipped, in `/srv/ufo-files` on the node (192.168.0.8). Subfolders become
+   collection names, e.g. `war.gov/release-09/`, `nara/rg-615/`.
+2. Create an API token under **API access**, for an account with the API and UFO files tabs. The
+   worker uses it to call the gateway.
+3. Create the secret. It isn't in git and isn't pruned by ArgoCD:
+   ```bash
+   PW=$(openssl rand -hex 24)
+   kubectl -n deadchat create secret generic deadchat-ufo-secret \
+     --from-literal=POSTGRES_PASSWORD="$PW" \
+     --from-literal=UFO_DATABASE_URL="postgres://ufo:$PW@ufo-postgres:5432/ufo" \
+     --from-literal=UFO_GATEWAY_TOKEN="dc_live_..." \
+     --dry-run=client -o yaml \
+   | kubectl annotate --local -f - argocd.argoproj.io/sync-options=Prune=false -o yaml \
+   | kubectl apply -f -
+   kubectl -n deadchat rollout restart deploy/deadchat-backend deploy/deadchat-ufo-worker
+   ```
+4. Pull the models on the GPU box: `ollama pull qwen3-vl:8b` and `ollama pull qwen3-embedding:0.6b`
+   (`qwen3.8:27b` is already the chat default). To use a dedicated OCR model in LM Studio instead
+   (dots.mocr, olmOCR-2, PaddleOCR-VL), load it there and set `UFO_OCR_MODEL` to its id in
+   `deploy/k8s/deadchat.yaml`.
+5. Optional, for video tracking: install `deploy/gpu-box/ufo-vision` on the GPU box.
+6. Open **UFO files** and press **Scan for new files**.
+
+Admins see the tab automatically. For other users, assign it under Admin → Users.
+
+**MCP server.** `POST /mcp` (Streamable HTTP) offers the same data to Claude Code, Claude Desktop
+and other MCP clients. Sign-in is a deadchat API token whose owner has the UFO files tab:
+
+```bash
+claude mcp add --transport http deadchat-ufo https://deadchat.deadplanet.net/mcp \
+  --header "Authorization: Bearer dc_live_..."
+```
+
+Tools: `search_cases`, `get_case`, `similar_cases`, `search_documents`, `get_page`, `check_sky`,
+`list_media`, `compare_trajectories`, `link_cases`, `pipeline_control`, `ufo_status`.
+
+Adding it as a **custom connector on claude.ai** needs OAuth, which deadchat doesn't serve yet.
+Clients that can send a header (Claude Code, Claude Desktop through `mcp-remote`) work today.
+
+**Tests:** `npm test` runs the pure tests. To also run the full pipeline against real Postgres with
+fake models, point `UFO_TEST_DATABASE_URL` at a disposable pgvector database. The test drops its
+`public` schema.
+
 ## Passwords
 
 Anyone can change their own password with the key icon by their name in the sidebar (`/account/password`). Browsers' password managers find it through `/.well-known/change-password`. Changing it signs that account out everywhere else. New passwords need at least 8 characters and can't be the username.

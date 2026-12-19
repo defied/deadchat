@@ -1,4 +1,5 @@
 import WebSocket from 'ws';
+import { interactiveBegin, interactiveEnd } from '../services/gpuPriority';
 import db from '../db/connection';
 import { chatStream, OllamaMessage } from '../services/ollama';
 import { runAgentLoop, AgentEvent } from '../services/agentLoop';
@@ -98,6 +99,7 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
 
   const controller = new AbortController();
   active.set(sessionId, { userId: user.id, controller });
+  interactiveBegin(); // batch model work (UFO pipeline) waits while someone is chatting
 
   try {
     // Save the user turn and bump the session's activity time.
@@ -167,6 +169,7 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
     send(ws, { type: 'error', sessionId, message: err?.message || 'Generation failed' });
   } finally {
     active.delete(sessionId);
+    interactiveEnd();
   }
 }
 
