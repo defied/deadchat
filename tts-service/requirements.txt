@@ -3,7 +3,7 @@
 # then install the rest of this file. torch>=2.9 also needs the `codec` extra
 # below (torchcodec) for audio IO - coqui-tts[codec] pulls it in.
 fastapi>=0.115,<0.116
-uvicorn[standard]>=0.32,<0.33
+uvicorn[standard]>=0.57.0,<0.58
 python-multipart>=0.0.9
 coqui-tts[codec]>=0.27,<0.28
 # coqui-tts declares transformers>=4.57 with no upper bound, but its XTTS code
