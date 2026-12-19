@@ -1,6 +1,6 @@
 # Stage 1: Build the frontend
 # Node 20 is end-of-life (April 2026) and no longer gets security fixes.
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 
 WORKDIR /app
 
