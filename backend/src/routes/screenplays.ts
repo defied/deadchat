@@ -12,6 +12,7 @@ import { saveMedia, saveMediaFile } from '../services/mediaStore';
 import { createHunt, getHunt, keepCandidate, listHunts } from '../services/screenplay/sounds/gatherer';
 import { addComment, deleteComment, editComment, getComment, listComments, resolveComment } from '../services/screenplay/comments';
 import { notifyScreenplay } from '../ws/screenplayRooms';
+import { reviewState, setAccepted, startReview } from '../services/screenplay/review';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { cleanSetup } from '../services/screenplay/cinema';
@@ -388,6 +389,26 @@ router.delete('/:id/comments/:cid', owned, (req, res) =>
     deleteComment(s.id, c.id);
     commentsChanged(s.id);
     return { comments: listComments(s.id) };
+  }),
+);
+
+// Script review: an LLM's notes on errors and inconsistencies in the script.
+// Everyone it's shared with reads them; editors and the owner run a review
+// and accept notes (accepted notes are never raised again).
+router.get('/:id/review', owned, (_req, res) => wrap(res, () => reviewState(sp(res).id)));
+
+router.post('/:id/review', owned, (req, res) =>
+  wrap(res, () => {
+    startReview(sp(res), req.user!.id);
+    return reviewState(sp(res).id);
+  }),
+);
+
+router.patch('/:id/review/notes/:nid', owned, (req, res) =>
+  wrap(res, () => {
+    if (typeof req.body?.accepted !== 'boolean') throw new Error('accepted is required');
+    setAccepted(sp(res).id, Number(req.params.nid), req.user!.id, req.body.accepted);
+    return reviewState(sp(res).id);
   }),
 );
 

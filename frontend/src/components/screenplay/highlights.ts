@@ -63,6 +63,16 @@ export class Highlighter {
   private active: number | null = null;
   private raf = 0;
 
+  /**
+   * `layerClass` is added to each layer (to style one kind of highlight apart
+   * from another); `markLost` flags boxes whose anchored text was rewritten.
+   */
+  constructor(private opts: { layerClass?: string; markLost?: boolean } = {}) {}
+
+  private get markLost() {
+    return this.opts.markLost ?? true;
+  }
+
   setAnchors(list: Anchor[], active: number | null) {
     this.anchors.clear();
     for (const a of list) this.anchors.set(a.field, [...(this.anchors.get(a.field) ?? []), a]);
@@ -91,14 +101,18 @@ export class Highlighter {
       if (!box || !box.offsetParent) continue;
       const ranges = rangesIn(box.value, anchors);
       // A comment whose text was since rewritten can't be highlighted: its box gets an edge instead.
-      if (ranges.length < anchors.filter((x) => x.id > 0).length) box.dataset.commentLost = '1';
-      else delete box.dataset.commentLost;
+      if (this.markLost) {
+        if (ranges.length < anchors.filter((x) => x.id > 0).length) box.dataset.commentLost = '1';
+        else delete box.dataset.commentLost;
+      }
       if (!ranges.length) continue;
       seen.add(field);
       this.draw(field, box, ranges);
     }
-    for (const box of document.querySelectorAll<TextBox>('[data-comment-lost]')) {
-      if (!this.anchors.has(box.dataset.commentKey ?? '')) delete box.dataset.commentLost;
+    if (this.markLost) {
+      for (const box of document.querySelectorAll<TextBox>('[data-comment-lost]')) {
+        if (!this.anchors.has(box.dataset.commentKey ?? '')) delete box.dataset.commentLost;
+      }
     }
     for (const [field, l] of this.layers) {
       if (!seen.has(field)) {
@@ -114,7 +128,7 @@ export class Highlighter {
     if (!l || l.box !== box || l.el.parentElement !== parent) {
       l?.el.remove();
       const el = document.createElement('div');
-      el.className = 'sp-hl-layer';
+      el.className = `sp-hl-layer${this.opts.layerClass ? ` ${this.opts.layerClass}` : ''}`;
       el.setAttribute('aria-hidden', 'true');
       const inner = document.createElement('div');
       el.appendChild(inner);
@@ -171,6 +185,6 @@ export class Highlighter {
     if (this.raf) cancelAnimationFrame(this.raf);
     for (const l of this.layers.values()) l.el.remove();
     this.layers.clear();
-    for (const box of document.querySelectorAll<HTMLElement>('[data-comment-lost]')) delete box.dataset.commentLost;
+    if (this.markLost) for (const box of document.querySelectorAll<HTMLElement>('[data-comment-lost]')) delete box.dataset.commentLost;
   }
 }
