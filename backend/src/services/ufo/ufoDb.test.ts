@@ -104,6 +104,7 @@ function incidentFor(raw: string): unknown[] {
 }
 
 const calls: string[] = [];
+const installed = new Set(['qwen3.8:27b']);
 let gateway: http.Server;
 let tracker: http.Server;
 
@@ -123,6 +124,18 @@ async function startFakes(): Promise<void> {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(o));
     };
+    calls.push(`backend:${req.headers['x-deadchat-backend'] ?? 'none'}`);
+    if (req.url === '/api/show') {
+      if (installed.has(b.model as string)) return reply({ capabilities: ['completion'] });
+      res.statusCode = 404;
+      return reply({ error: `Model "${b.model}" is not installed on gpu-box`, code: 'model_missing' });
+    }
+    if (req.url === '/v1/models') return reply({ data: [{ id: 'lmstudio-ocr', owned_by: 'lmstudio' }, { id: 'mac-only', owned_by: 'library' }] });
+    if (req.url === '/api/pull') {
+      calls.push(`pull:${b.model}`);
+      installed.add(b.model as string);
+      return reply({ status: 'success' });
+    }
     if (req.url === '/v1/embeddings') {
       calls.push(`embed:${req.headers['x-deadchat-priority'] ?? 'interactive'}`);
       return reply({ data: (b.input as string[]).map((t, index) => ({ index, embedding: bagVector(t) })) });
@@ -297,10 +310,26 @@ test('pipeline: scan → register → split/OCR → extract → embed → link �
   // Every model call from the pipeline was marked as batch work.
   assert.ok(calls.filter((c) => c.startsWith('embed:')).every((c) => c === 'embed:batch'));
 
+  // Every call was pinned to the GPU box.
+  assert.ok(calls.filter((c) => c.startsWith('backend:')).every((c) => c === 'backend:gpu-box'));
+
   // Re-running is safe: a second scan finds nothing new.
   await startScan();
   const again = await drain();
   assert.equal(again.ran, 1);
+});
+
+test('models: installed, served by LM Studio, or pulled onto the GPU box; failures are retryable', { skip }, async () => {
+  const { ensureModel, GatewayError } = require('./gateway') as typeof import('./gateway');
+  assert.deepEqual(await ensureModel('qwen3.8:27b'), { model: 'qwen3.8:27b', ok: true, where: 'gpu-box', note: 'installed' });
+  assert.equal((await ensureModel('lmstudio-ocr')).where, 'lmstudio');
+  const pulled = await ensureModel('mac-only'); // on the Mac only: install it on the GPU box instead
+  assert.equal(pulled.note, 'installed now (pulled)');
+  assert.ok(calls.includes('pull:mac-only'));
+  // What the worker treats as "wait and retry" rather than a failed task.
+  assert.ok(new GatewayError('x', 404, 'model_missing').retryable);
+  assert.ok(new GatewayError('x', 503, 'backend_offline').retryable);
+  assert.ok(!new GatewayError('x', 400, null).retryable);
 });
 
 test('tab API: status, search, case detail with evidence, page text and image, timeline', { skip }, async () => {

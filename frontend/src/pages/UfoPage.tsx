@@ -121,9 +121,16 @@ function PipelineBar() {
           );
         })}
       </div>
+      {st.modelCheck && !st.modelCheck.ok && (
+        <Alert>
+          Model work is waiting: not every model is ready on {st.modelCheck.backend}.{' '}
+          {st.modelCheck.results.filter((r) => !r.ok).map((r) => `${r.model}: ${r.note}`).join(' · ')}. It checks again every few minutes.
+        </Alert>
+      )}
       <div className="field-hint ufo-models">
         {st.paused ? 'Paused. ' : busy ? 'Working. Model calls wait while anyone is chatting or rendering. ' : 'Idle. '}
-        Models: OCR {st.models.ocr} · extraction {st.models.extract} · search {st.models.embed} · vision {st.models.vision} · tracker {st.models.tracker ?? 'off'}
+        Runs on <strong>{st.backend || 'any backend'}</strong>
+        {st.modelCheck?.ok && ' (models ready)'}. Models: OCR {st.models.ocr} · extraction {st.models.extract} · search {st.models.embed} · vision {st.models.vision} · tracker {st.models.tracker ?? 'off'}
         {st.failures.length > 0 && (
           <button className="link-btn" onClick={() => setShowFailures((v) => !v)}>{showFailures ? 'Hide' : 'Show'} recent failures</button>
         )}

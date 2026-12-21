@@ -6,24 +6,89 @@ import { ufoConfig } from './config';
 
 const BATCH = { 'X-DeadChat-Priority': 'batch' };
 
-function headers(interactive: boolean): Record<string, string> {
-  if (!ufoConfig.gatewayToken) throw new Error('UFO_GATEWAY_TOKEN is not set (create a dc_live_ token under API access)');
-  return { 'Content-Type': 'application/json', Authorization: `Bearer ${ufoConfig.gatewayToken}`, ...(interactive ? {} : BATCH) };
+/** A gateway refusal. `retryable` ones (backend offline, model not installed yet) wait instead of failing. */
+export class GatewayError extends Error {
+  constructor(message: string, public status: number, public code: string | null) {
+    super(message);
+  }
+  get retryable(): boolean {
+    return this.status === 503 || this.code === 'model_missing' || this.code === 'backend_offline';
+  }
 }
 
-async function post<T>(path: string, body: unknown, timeoutMs: number, interactive = false): Promise<T> {
-  const r = await fetch(`${ufoConfig.gatewayUrl}${path}`, {
-    method: 'POST',
-    headers: headers(interactive),
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+function headers(interactive: boolean): Record<string, string> {
+  if (!ufoConfig.gatewayToken) throw new Error('UFO_GATEWAY_TOKEN is not set (deadchat-ufo-secret)');
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${ufoConfig.gatewayToken}`,
+    ...(ufoConfig.backend ? { 'X-DeadChat-Backend': ufoConfig.backend } : {}),
+    ...(interactive ? {} : BATCH),
+  };
+}
+
+async function call<T>(method: 'GET' | 'POST', path: string, body: unknown, timeoutMs: number, interactive = false): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch(`${ufoConfig.gatewayUrl}${path}`, {
+      method,
+      headers: headers(interactive),
+      body: method === 'POST' ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (e) {
+    // The gateway itself (deadchat-backend) is restarting or unreachable: retry later.
+    throw new GatewayError(`gateway ${path} unreachable: ${(e as Error).message}`, 503, 'gateway_unreachable');
+  }
   const text = await r.text();
-  if (!r.ok) throw new Error(`gateway ${path} HTTP ${r.status}: ${text.slice(0, 300)}`);
+  if (!r.ok) {
+    let code: string | null = null;
+    try {
+      code = (JSON.parse(text) as { code?: string }).code ?? null;
+    } catch {
+      /* not JSON */
+    }
+    if (!code && /model .*not found|not found, try pulling/i.test(text)) code = 'model_missing';
+    throw new GatewayError(`gateway ${path} HTTP ${r.status}: ${text.slice(0, 300)}`, r.status, code);
+  }
   try {
     return JSON.parse(text) as T;
   } catch {
     throw new Error(`gateway ${path} returned non-JSON: ${text.slice(0, 200)}`);
+  }
+}
+
+const post = <T>(path: string, body: unknown, timeoutMs: number, interactive = false) => call<T>('POST', path, body, timeoutMs, interactive);
+
+export interface ModelCheck {
+  model: string;
+  ok: boolean;
+  where: string | null; // the pinned Ollama backend, or the LM Studio-style backend serving it
+  note: string;
+}
+
+/**
+ * Make sure a model is available on the pinned backend: installed in its Ollama, or served by an
+ * OpenAI-compatible server (LM Studio on the GPU box). Pulls it into Ollama when it's missing.
+ */
+export async function ensureModel(model: string): Promise<ModelCheck> {
+  try {
+    await post('/api/show', { model }, 30_000, true);
+    return { model, ok: true, where: ufoConfig.backend, note: 'installed' };
+  } catch (e) {
+    if (!(e instanceof GatewayError) || e.code !== 'model_missing') {
+      return { model, ok: false, where: null, note: (e as Error).message };
+    }
+  }
+  const served = await call<{ data?: Array<{ id: string; owned_by?: string }> }>('GET', '/v1/models', undefined, 30_000, true).catch(() => ({ data: [] }));
+  const other = served.data?.find((m) => m.id === model && m.owned_by && m.owned_by !== ufoConfig.backend && m.owned_by !== 'ollama' && m.owned_by !== 'library');
+  if (other) return { model, ok: true, where: other.owned_by!, note: 'served by an OpenAI-compatible backend' };
+  if (!ufoConfig.autoPull) return { model, ok: false, where: null, note: `not installed on ${ufoConfig.backend} (UFO_AUTO_PULL is off)` };
+  console.log(`[ufo] pulling ${model} on ${ufoConfig.backend}…`);
+  try {
+    await post('/api/pull', { model }, 2 * 60 * 60_000, true);
+    return { model, ok: true, where: ufoConfig.backend, note: 'installed now (pulled)' };
+  } catch (e) {
+    return { model, ok: false, where: null, note: `pull failed: ${(e as Error).message}` };
   }
 }
 
