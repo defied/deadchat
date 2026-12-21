@@ -230,7 +230,7 @@ Interactive requests never wait on batch work. Pause and resume from the tab, or
 
 **One-time setup**
 
-1. Put the downloads, unzipped, in `/srv/ufo-files` on the node (192.168.0.8). Subfolders become
+1. Put the downloads, unzipped, in `/home/Media/Projects/UFO` on the node (192.168.0.8). Subfolders become
    collection names, e.g. `war.gov/release-09/`, `nara/rg-615/`.
 2. Nothing else to create: on its first sync ArgoCD runs the `ufo-secret-maker` job, which makes
    `deadchat-ufo-secret` (random Postgres password, database URL, and an internal token the worker
