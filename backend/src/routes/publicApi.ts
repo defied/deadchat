@@ -12,6 +12,7 @@ import {
 } from '../services/modelSettings';
 import { logUsage } from '../services/usage';
 import { listBackends, requestHasImages, routeApiRequest, runWithBackendUrl } from '../services/ollamaBackends';
+import { hasModel } from '../services/ollamaBackendsCore';
 import { getModelCapabilities } from '../services/chatModels';
 import { openAiBackendModels, routeOpenAiModel } from '../services/openaiBackends';
 import { gpuPriority } from '../services/gpuPriority';
@@ -23,7 +24,36 @@ const auth = authenticateApiToken;
  * Send a request that names a model to an online backend that has that model.
  * Used for requests whose model must not be swapped (embeddings, /api/show).
  */
+/**
+ * `X-DeadChat-Backend: <id>` pins a request to one Ollama backend: no failover to another backend
+ * and no default-model substitution. Batch work (the UFO pipeline) uses it so it always runs on the
+ * GPU box with the model it asked for, and fails loudly (and retryably) instead of quietly landing
+ * on the Mac. Returns true when it handled routing (or answered with an error).
+ */
+function pinnedBackend(req: Request, res: Response, next: NextFunction): boolean {
+  const pin = String(req.headers['x-deadchat-backend'] ?? '').trim();
+  if (!pin) return false;
+  const b = listBackends().find((x) => x.id === pin);
+  if (!b) {
+    res.status(400).json({ error: `Unknown backend "${pin}"`, code: 'unknown_backend' });
+    return true;
+  }
+  if (!b.available) {
+    res.status(503).json({ error: `Backend "${pin}" is offline (${b.error || 'not responding'})`, code: 'backend_offline' });
+    return true;
+  }
+  const model = typeof req.body?.model === 'string' ? req.body.model : null;
+  if (model && b.models !== null && !hasModel(b.models, model)) {
+    res.status(404).json({ error: `Model "${model}" is not installed on ${pin}`, code: 'model_missing' });
+    return true;
+  }
+  res.setHeader('X-DeadChat-Backend', b.id);
+  runWithBackendUrl(b.url, next);
+  return true;
+}
+
 function byModel(req: Request, res: Response, next: NextFunction): void {
+  if (pinnedBackend(req, res, next)) return;
   const model = typeof req.body?.model === 'string' ? req.body.model : null;
   const route = routeApiRequest(model, false);
   res.setHeader('X-DeadChat-Backend', route.id);
@@ -38,6 +68,7 @@ function byModel(req: Request, res: Response, next: NextFunction): void {
  */
 async function byModelWithFallback(req: Request, res: Response, next: NextFunction): Promise<void> {
   try {
+    if (pinnedBackend(req, res, next)) return;
     const model = typeof req.body?.model === 'string' ? req.body.model : null;
     const route = routeApiRequest(model, true);
     if (route.substituted && route.model) {
@@ -241,6 +272,36 @@ router.get('/api/version', auth, (_req, res) => {
 
 router.get('/api/ps', auth, (_req, res) => {
   proxyJson('/api/ps', 'GET', undefined, res);
+});
+
+/**
+ * Install a model on one backend (admin tokens only): `X-DeadChat-Backend` names it. Waits until the
+ * download is done. The UFO worker uses it to install its own models on the GPU box.
+ */
+router.post('/api/pull', auth, adminOnly, async (req, res) => {
+  const pin = String(req.headers['x-deadchat-backend'] ?? '').trim();
+  const name = typeof req.body?.model === 'string' ? req.body.model : typeof req.body?.name === 'string' ? req.body.name : '';
+  const b = listBackends().find((x) => x.id === pin);
+  if (!b || !name) {
+    res.status(400).json({ error: 'X-DeadChat-Backend (a backend id) and model are required' });
+    return;
+  }
+  if (!b.available) {
+    res.status(503).json({ error: `Backend "${pin}" is offline`, code: 'backend_offline' });
+    return;
+  }
+  try {
+    const r = await fetch(`${b.url}/api/pull`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: name, stream: false }),
+      signal: AbortSignal.timeout(2 * 60 * 60_000),
+    });
+    const text = await r.text();
+    res.status(r.status).type('application/json').send(text || '{}');
+  } catch (err) {
+    res.status(502).json({ error: `Pull on ${pin} failed: ${err instanceof Error ? err.message : String(err)}` });
+  }
 });
 
 router.post('/api/show', auth, byModel, (req, res) => {

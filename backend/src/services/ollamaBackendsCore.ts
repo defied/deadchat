@@ -100,7 +100,7 @@ export function applyProbe(
   return n;
 }
 
-function hasModel(models: string[] | null, model: string): boolean {
+export function hasModel(models: string[] | null, model: string): boolean {
   if (!models) return false;
   return models.includes(model) || models.includes(`${model}:latest`) || models.includes(model.replace(/:latest$/, ''));
 }

@@ -222,8 +222,9 @@ and page it came from. If the quote isn't in the transcript, the field is marked
 7. Describe videos and photos with `UFO_VISION_MODEL`, and track objects in videos with
    [`deploy/gpu-box/ufo-vision`](deploy/gpu-box/ufo-vision/README.md) (camera motion removed).
 
-Every model call goes through deadchat's own gateway (`/v1/chat/completions`, `/v1/embeddings`), so
-it uses the normal Ollama / LM Studio routing and failover. Calls are marked
+Every model call goes through deadchat's own gateway (`/v1/chat/completions`, `/v1/embeddings`),
+pinned to the GPU box with `X-DeadChat-Backend: gpu-box` (any API client can pin a backend this way;
+a pinned request never fails over or swaps in another model). Calls are marked
 `X-DeadChat-Priority: batch`, which makes them wait while anyone is chatting (and for 20 s after,
 `BATCH_QUIET_MS`), while a ComfyUI render runs, or while a screenplay AI call holds the GPU.
 Interactive requests never wait on batch work. Pause and resume from the tab, or through MCP.
@@ -239,10 +240,11 @@ Interactive requests never wait on batch work. Pause and resume from the tab, or
    survives restarts and redeploys. To start over, delete that folder **and** the secret.
 3. Check: `kubectl -n deadchat get secret deadchat-ufo-secret` and
    `kubectl -n deadchat get pods -l app.kubernetes.io/name=ufo-postgres` (Running, 1/1).
-4. Pull the models on the GPU box: `ollama pull qwen3-vl:8b` and `ollama pull qwen3-embedding:0.6b`
-   (`qwen3.8:27b` is already the chat default). To use a dedicated OCR model in LM Studio instead
-   (dots.mocr, olmOCR-2, PaddleOCR-VL), load it there and set `UFO_OCR_MODEL` to its id in
-   `deploy/k8s/deadchat.yaml`.
+4. Models: nothing to do. Every pipeline call is pinned to `UFO_BACKEND` (`gpu-box`), so it never
+   falls back to the Mac or to a substitute model. The worker checks its models there every 15
+   minutes and pulls any that are missing; model work waits (it doesn't fail) until they're ready,
+   and the tab shows what it's waiting for. To use a dedicated OCR model in LM Studio instead
+   (dots.mocr, olmOCR-2, PaddleOCR-VL), load it there and set `UFO_OCR_MODEL` to its id.
 5. Optional, for video tracking: install `deploy/gpu-box/ufo-vision` on the GPU box.
 6. Open **UFO files** and press **Scan for new files**.
 

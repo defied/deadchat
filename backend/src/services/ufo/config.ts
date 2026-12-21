@@ -15,6 +15,14 @@ export const ufoConfig = {
 
   /** The deadchat gateway the worker calls (OpenAI-compatible /v1 and Ollama /api). */
   gatewayUrl: env('UFO_GATEWAY_URL', 'http://127.0.0.1:3000').replace(/\/+$/, ''),
+  /**
+   * The Ollama backend every pipeline call is pinned to (an id from OLLAMA_BACKENDS). No failover
+   * and no substitute models: if the GPU box is down or lacks a model, work waits instead of
+   * running on the Mac with a different model.
+   */
+  backend: env('UFO_BACKEND', 'gpu-box'),
+  /** Install missing models on that backend automatically (ollama pull). */
+  autoPull: env('UFO_AUTO_PULL', 'true') !== 'false',
   /** A dc_live_ API token for the gateway. */
   gatewayToken: env('UFO_GATEWAY_TOKEN'),
 
