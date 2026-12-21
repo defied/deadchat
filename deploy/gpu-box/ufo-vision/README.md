@@ -12,7 +12,7 @@ compete with Ollama, LM Studio or ComfyUI.
 
 1. Share the UFO data folder from the Ubuntu node (192.168.0.8) over SMB, read-only, e.g. as
    `\\192.168.0.8\ufo-files` (Samba: a `[ufo-files]` share with `read only = yes` pointing at the
-   folder the k8s volume uses, `/srv/ufo-files`).
+   folder the k8s volume uses, `/home/Media/Projects/UFO`).
 2. Copy this folder to `C:\Users\defie\ufo-vision` and run `run-ufo-vision.cmd`. Set
    `UFO_SHARE_ROOT` first if the share is somewhere else (a mapped drive like `Z:\` works too).
 3. Allow inbound TCP 8791 on the private network in Windows Firewall.
