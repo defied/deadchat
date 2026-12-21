@@ -32,7 +32,7 @@ const SUMMARY_COLS = `c.id::int, c.title, c.summary, c.occurred_at, c.occurred_p
   c.official_explanation, c.agency, c.source_id::int, s.path AS source_path, c.page_from`;
 
 export async function status() {
-  const [stages, failures, totals, paused, archives, modelCheck] = await Promise.all([
+  const [stages, failures, totals, paused, archives, modelCheck, trackerDown] = await Promise.all([
     counts(),
     recentFailures(10),
     one<{ sources: number; duplicates: number; documents: number; videos: number; pages: number; pages_ocr: number; cases: number; links: number; media: number; bytes: string }>(
@@ -51,6 +51,7 @@ export async function status() {
     getSetting('paused', false),
     countArchives().catch(() => 0),
     getSetting<{ at: string; backend: string; ok: boolean; results: Array<{ model: string; ok: boolean; where: string | null; note: string }> } | null>('model_check', null),
+    getSetting<{ at: string; error: string } | null>('tracker_down', null),
   ]);
   return {
     paused,
@@ -59,6 +60,7 @@ export async function status() {
     models: { ocr: ufoConfig.ocrModel, extract: ufoConfig.extractModel, embed: ufoConfig.embedModel, vision: ufoConfig.visionModel, tracker: ufoConfig.trackerUrl || null },
     backend: ufoConfig.backend,
     modelCheck,
+    trackerDown: ufoConfig.trackerUrl ? trackerDown : null,
     totals,
     stages,
     failures,

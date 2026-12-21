@@ -332,6 +332,21 @@ test('models: installed, served by LM Studio, or pulled onto the GPU box; failur
   assert.ok(!new GatewayError('x', 400, null).retryable);
 });
 
+test('tracker down: the track stage waits (retryable), it does not fail', { skip }, async () => {
+  const { ufoConfig } = require('./config') as typeof import('./config');
+  const { track } = require('./pipeline') as typeof import('./pipeline');
+  const { GatewayError } = require('./gateway') as typeof import('./gateway');
+  const { one } = require('./db') as typeof import('./db');
+  const v = await one<{ id: number }>("SELECT id::int FROM sources WHERE kind = 'video'");
+  const saved = ufoConfig.trackerUrl;
+  ufoConfig.trackerUrl = 'http://127.0.0.1:9'; // nothing listens there
+  try {
+    await assert.rejects(track(v!.id), (e: unknown) => e instanceof GatewayError && e.retryable && e.code === 'tracker_unreachable');
+  } finally {
+    ufoConfig.trackerUrl = saved;
+  }
+});
+
 test('tab API: status, search, case detail with evidence, page text and image, timeline', { skip }, async () => {
   const get = async (p: string) => {
     const r = await fetch(`${base}${p}`, { headers: { Authorization: adminAuth } });
