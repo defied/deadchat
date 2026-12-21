@@ -105,7 +105,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ghcr.io/defied/deadchat-backend:36fd41f99350
+          image: ghcr.io/defied/deadchat-backend:7c8e5349d710
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 3000
@@ -193,7 +193,7 @@ spec:
     spec:
       containers:
         - name: frontend
-          image: ghcr.io/defied/deadchat-frontend:36fd41f99350
+          image: ghcr.io/defied/deadchat-frontend:7c8e5349d710
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -369,7 +369,7 @@ spec:
       restartPolicy: Never
       containers:
         - name: make-secret
-          image: ghcr.io/defied/deadchat-backend:36fd41f99350
+          image: ghcr.io/defied/deadchat-backend:7c8e5349d710
           imagePullPolicy: IfNotPresent
           command: ["node", "dist/scripts/ensureUfoSecret.js"]
           env:
@@ -605,7 +605,7 @@ spec:
       containers:
         - name: worker
           # Same image as the backend (the build bumps both tags); runs the UFO pipeline only.
-          image: ghcr.io/defied/deadchat-backend:36fd41f99350
+          image: ghcr.io/defied/deadchat-backend:7c8e5349d710
           imagePullPolicy: IfNotPresent
           command: ["node", "dist/ufoWorker.js"]
           envFrom:
