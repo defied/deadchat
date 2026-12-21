@@ -4,7 +4,9 @@
 //
 // The writer clears a note with Accept, which means "I've seen it and I'm not
 // worried": accepted notes are kept, given to every later review, and any
-// new note that repeats one is dropped.
+// new note that repeats one is dropped. Or they approve the note's proposed
+// replacement, which the page applies to the script after a diff; the note
+// is then done.
 //
 // A long script is read in parts (by scene). Every part gets the cast, the
 // props, the outline of every scene heading, and the facts earlier parts
@@ -37,6 +39,8 @@ export interface ReviewNote {
   severity: Severity;
   problem: string;
   suggestion: string;
+  /** The exact text the reviewer proposes in place of the quote ('' to delete it); null when it proposes no edit. */
+  replacement: string | null;
   status: 'open' | 'accepted';
   acceptedBy: string | null;
   acceptedAt: string | null;
@@ -67,8 +71,9 @@ defineAgent({
     'Flag only real problems you can point to in the text. Do not comment on style, taste, pacing or story choices, and do not invent problems. ' +
     'Each script line starts with its id (L12) and its element type. Quote the exact words from the line the problem is in, copied character for character, ' +
     'as short as possible while still unique in that line. When the problem is a clash with another line, list that line id under related. ' +
+    'Give replacement only when the fix is an edit to the quoted words themselves; leave it out when the fix belongs somewhere else or is the writer\'s call. ' +
     'Return {"issues": [{"line": "L12", "quote": "exact words from that line", "kind": "continuity|timeline|character|prop|logic|typo|format", "severity": "high|medium|low", ' +
-    '"problem": "one or two plain sentences", "suggestion": "a short fix", "related": ["L4"]}], "facts": ["facts this part establishes that later scenes must agree with, under 15 words each"]}. ' +
+    '"problem": "one or two plain sentences", "suggestion": "the fix, in a few words", "replacement": "the exact text to put in place of the quote, written to match the script\'s voice and format", "related": ["L4"]}], "facts": ["facts this part establishes that later scenes must agree with, under 15 words each"]}. ' +
     'Use an empty issues list when there are none.',
 });
 
@@ -98,6 +103,7 @@ interface NoteRow {
   severity: string;
   problem: string;
   suggestion: string;
+  replacement: string | null;
   status: 'open' | 'accepted';
   accepter: string | null;
   accepted_at: string | null;
@@ -133,6 +139,7 @@ const toNote = (r: NoteRow): ReviewNote => ({
   severity: (SEVERITIES as readonly string[]).includes(r.severity) ? (r.severity as Severity) : 'medium',
   problem: r.problem,
   suggestion: r.suggestion,
+  replacement: r.replacement,
   status: r.status,
   acceptedBy: r.accepter,
   acceptedAt: r.accepted_at,
@@ -167,6 +174,13 @@ export function setAccepted(screenplayId: number, noteId: number, userId: number
        WHERE id = ? AND screenplay_id = ?`,
     )
     .run(accepted ? 'accepted' : 'open', accepted ? userId : null, noteId, screenplayId);
+  if (!r.changes) throw Object.assign(new Error('That note is gone'), { status: 404 });
+  changed(screenplayId);
+}
+
+/** The writer applied the note's change to the script: the note is done (the next review checks the new text). */
+export function markApplied(screenplayId: number, noteId: number): void {
+  const r = db.prepare("DELETE FROM screenplay_review_notes WHERE id = ? AND screenplay_id = ? AND status = 'open'").run(noteId, screenplayId);
   if (!r.changes) throw Object.assign(new Error('That note is gone'), { status: 404 });
   changed(screenplayId);
 }
@@ -333,7 +347,10 @@ export function toDrafts(raw: unknown, byRef: Map<string, Line>, accepted: Revie
           .filter((id): id is string => !!id && id !== line.el.id),
       ),
     ].slice(0, 6);
-    const d: Draft = { elementId: line.el.id, quote, start, related, kind, severity, problem, suggestion: asString(i.suggestion, 400) };
+    // A replacement only makes sense against words found in the line, and only if it changes them.
+    const rawRep = typeof i.replacement === 'string' ? i.replacement.slice(0, 2000) : null;
+    const replacement = hit && rawRep != null && rawRep.trim() !== quote.trim() ? rawRep.trim() : null;
+    const d: Draft = { elementId: line.el.id, quote, start, related, kind, severity, problem, suggestion: asString(i.suggestion, 400), replacement };
     if (repeatsAccepted(d, accepted)) continue;
     if (out.some((o) => o.elementId === d.elementId && norm(o.quote) === norm(d.quote) && o.kind === d.kind)) continue;
     out.push(d);
@@ -384,10 +401,10 @@ async function run(id: number): Promise<void> {
   db.transaction(() => {
     db.prepare("DELETE FROM screenplay_review_notes WHERE screenplay_id = ? AND status = 'open'").run(sp.id);
     const ins = db.prepare(
-      `INSERT INTO screenplay_review_notes (screenplay_id, review_id, element_id, quote, start_at, related, kind, severity, problem, suggestion)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO screenplay_review_notes (screenplay_id, review_id, element_id, quote, start_at, related, kind, severity, problem, suggestion, replacement)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    for (const d of found) ins.run(sp.id, id, d.elementId, d.quote, d.start, JSON.stringify(d.related), d.kind, d.severity, d.problem, d.suggestion);
+    for (const d of found) ins.run(sp.id, id, d.elementId, d.quote, d.start, JSON.stringify(d.related), d.kind, d.severity, d.problem, d.suggestion, d.replacement);
   })();
   save(id, {
     status: 'done',

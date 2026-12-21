@@ -43,7 +43,7 @@ import { useScreenplay } from '../components/screenplay/useScreenplay';
 import { ScreenplayShareDialog } from '../components/screenplay/ShareDialog';
 import { ReadOnlyContext } from '../components/screenplay/access';
 import { CollabProvider, CommentsButton, PresenceAvatars } from '../components/screenplay/collab';
-import { ReviewButton, ReviewProvider } from '../components/screenplay/ReviewPanel';
+import { ReviewButton, ReviewProvider } from '../components/screenplay/ScriptReview';
 import { useAuth } from '../hooks/useAuth';
 import { ELEMENTS, download, pageStarts, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
 
@@ -125,7 +125,7 @@ export function ScreenplayPage() {
     <ScreenplayActionsContext.Provider value={actions}>
     <ReadOnlyContext.Provider value={s.readOnly}>
     <CollabProvider screenplayId={id} tab={tab} canComment={!s.readOnly} onOpenTab={(t) => t !== tab && navigate(`/screenplays/${id}/${t}`)}>
-    <ReviewProvider screenplayId={id} doc={doc} tab={tab} canEdit={!s.readOnly} onOpenTab={(t) => t !== tab && navigate(`/screenplays/${id}/${t}`)}>
+    <ReviewProvider screenplayId={id} doc={doc} tab={tab} canEdit={!s.readOnly} update={s.update}>
     <div className="page sp-page-shell">
       <div className="sp-header">
         <Link to="/screenplays" className="icon-btn" title="All screenplays">
@@ -180,7 +180,7 @@ export function ScreenplayPage() {
           )}
         </div>
         <PresenceAvatars />
-        <ReviewButton />
+        <ReviewButton onScript={() => tab !== 'script' && navigate(`/screenplays/${id}/script`)} />
         <CommentsButton />
         {isOwner ? (
           <button className="btn btn-sm" onClick={() => setSharing(true)} title="Share with other members">

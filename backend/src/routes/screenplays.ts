@@ -12,7 +12,7 @@ import { saveMedia, saveMediaFile } from '../services/mediaStore';
 import { createHunt, getHunt, keepCandidate, listHunts } from '../services/screenplay/sounds/gatherer';
 import { addComment, deleteComment, editComment, getComment, listComments, resolveComment } from '../services/screenplay/comments';
 import { notifyScreenplay } from '../ws/screenplayRooms';
-import { reviewState, setAccepted, startReview } from '../services/screenplay/review';
+import { markApplied, reviewState, setAccepted, startReview } from '../services/screenplay/review';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { cleanSetup } from '../services/screenplay/cinema';
@@ -400,6 +400,14 @@ router.get('/:id/review', owned, (_req, res) => wrap(res, () => reviewState(sp(r
 router.post('/:id/review', owned, (req, res) =>
   wrap(res, () => {
     startReview(sp(res), req.user!.id);
+    return reviewState(sp(res).id);
+  }),
+);
+
+// The page applied the note's proposed change to the script (and saved it).
+router.post('/:id/review/notes/:nid/applied', owned, (req, res) =>
+  wrap(res, () => {
+    markApplied(sp(res).id, Number(req.params.nid));
     return reviewState(sp(res).id);
   }),
 );
