@@ -719,6 +719,8 @@ export interface ReviewNote {
   severity: 'high' | 'medium' | 'low';
   problem: string;
   suggestion: string;
+  /** The exact text the reviewer proposes in place of the quote ('' removes it); null when it proposes no edit. */
+  replacement: string | null;
   /** Accepted: the writer has seen it and isn't worried; the reviewer won't raise it again. */
   status: 'open' | 'accepted';
   acceptedBy: string | null;
@@ -752,5 +754,11 @@ export async function startReview(id: number): Promise<ReviewState> {
 
 export async function acceptReviewNote(id: number, noteId: number, accepted: boolean): Promise<ReviewState> {
   const { data } = await client.patch<ReviewState>(`/api/screenplays/${id}/review/notes/${noteId}`, { accepted });
+  return data;
+}
+
+/** The note's change was applied to the script: the note is done. */
+export async function markReviewNoteApplied(id: number, noteId: number): Promise<ReviewState> {
+  const { data } = await client.post<ReviewState>(`/api/screenplays/${id}/review/notes/${noteId}/applied`);
   return data;
 }

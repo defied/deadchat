@@ -76,11 +76,26 @@ test('quotes are found exactly or ignoring case; unknown lines and empty problem
   );
   assert.equal(out.length, 2);
   assert.deepEqual(out[0], {
-    elementId: 'd', quote: 'right hand', start: 29, related: ['b'], kind: 'continuity', severity: 'high', problem: 'She cut her left hand.', suggestion: '',
+    elementId: 'd', quote: 'right hand', start: 29, related: ['b'], kind: 'continuity', severity: 'high', problem: 'She cut her left hand.', suggestion: '', replacement: null,
   });
   // Words it can't find: the note covers the whole line.
   assert.equal(out[1].quote, 'MAIA');
   assert.equal(out[1].severity, 'medium');
+});
+
+test('a replacement is kept only for words found in the line, and only when it changes them', () => {
+  const byRef = new Map(review.lines(doc()).map((l) => [l.ref, l]));
+  const out = review.toDrafts(
+    [
+      { line: 'L4', quote: 'right hand', kind: 'continuity', problem: 'Left hand was cut.', replacement: 'left hand' },
+      { line: 'L5', quote: 'MAIA', kind: 'character', problem: 'Spelling.', replacement: 'MAYA' },
+      { line: 'L6', quote: 'not in the line', kind: 'typo', problem: 'x', replacement: 'y' },
+      { line: 'L2', quote: 'knife', kind: 'prop', problem: 'Same text.', replacement: 'knife' },
+    ],
+    byRef,
+    [],
+  );
+  assert.deepEqual(out.map((d) => d.replacement), ['left hand', 'MAYA', null, null]);
 });
 
 test('a review pins notes, accepted notes are kept and told to the next review, and never come back', async () => {
@@ -119,10 +134,14 @@ test('a review pins notes, accepted notes are kept and told to the next review, 
   // The old open note is replaced; the accepted one stays; the repeat is gone.
   assert.deepEqual(st.notes.map((n) => [n.kind, n.status]), [['character', 'accepted']]);
 
+  // Applying a change finishes an open note; an accepted one can't be "applied".
+  assert.throws(() => review.markApplied(sp.id, spelling.id), /gone/);
   // Undo puts it back.
   review.setAccepted(sp.id, spelling.id, 1, false);
   assert.equal(review.listNotes(sp.id)[0].status, 'open');
   assert.throws(() => review.setAccepted(sp.id, 9999, 1, true), /gone/);
+  review.markApplied(sp.id, spelling.id);
+  assert.equal(review.listNotes(sp.id).length, 0);
 });
 
 test('a failed model call fails the review with its reason', async () => {

@@ -67,7 +67,10 @@ export class Highlighter {
    * `layerClass` is added to each layer (to style one kind of highlight apart
    * from another); `markLost` flags boxes whose anchored text was rewritten.
    */
-  constructor(private opts: { layerClass?: string; markLost?: boolean } = {}) {}
+  private opts: { layerClass?: string; markLost?: boolean };
+  constructor(opts: { layerClass?: string; markLost?: boolean } = {}) {
+    this.opts = opts;
+  }
 
   private get markLost() {
     return this.opts.markLost ?? true;
@@ -174,6 +177,7 @@ export class Highlighter {
       }
       const m = document.createElement('mark');
       m.textContent = piece;
+      m.dataset.ids = over.map((r) => r.id).join(',');
       m.className = `sp-hl${over.length > 1 ? ' many' : ''}${over.some((r) => r.id === this.active) ? ' active' : ''}${over.some((r) => r.id < 0) ? ' draft' : ''}`;
       l.inner.appendChild(m);
     }
