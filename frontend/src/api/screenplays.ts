@@ -721,6 +721,10 @@ export interface ReviewNote {
   suggestion: string;
   /** The exact text the reviewer proposes in place of the quote ('' removes it); null when it proposes no edit. */
   replacement: string | null;
+  /** Where the edit goes when it isn't the note's own words (another line, or other words in it). */
+  fixElementId: string | null;
+  fixQuote: string | null;
+  fixStart: number | null;
   /** Accepted: the writer has seen it and isn't worried; the reviewer won't raise it again. */
   status: 'open' | 'accepted';
   acceptedBy: string | null;

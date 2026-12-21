@@ -39,8 +39,12 @@ export interface ReviewNote {
   severity: Severity;
   problem: string;
   suggestion: string;
-  /** The exact text the reviewer proposes in place of the quote ('' to delete it); null when it proposes no edit. */
+  /** The exact text the reviewer proposes in place of the fix's words ('' to delete them); null when it proposes no edit. */
   replacement: string | null;
+  /** Where the edit goes when it isn't the note's own words: the line, the words, and where they were. */
+  fixElementId: string | null;
+  fixQuote: string | null;
+  fixStart: number | null;
   status: 'open' | 'accepted';
   acceptedBy: string | null;
   acceptedAt: string | null;
@@ -71,9 +75,13 @@ defineAgent({
     'Flag only real problems you can point to in the text. Do not comment on style, taste, pacing or story choices, and do not invent problems. ' +
     'Each script line starts with its id (L12) and its element type. Quote the exact words from the line the problem is in, copied character for character, ' +
     'as short as possible while still unique in that line. When the problem is a clash with another line, list that line id under related. ' +
-    'Give replacement only when the fix is an edit to the quoted words themselves; leave it out when the fix belongs somewhere else or is the writer\'s call. ' +
+    'Write problem as at most two short sentences (under 45 words) that state the clash once, plainly. Decide what the problem is before you write: never think aloud, change your mind or correct yourself in the text. ' +
+    'Refer to other lines by their id (L4). ' +
+    'When one clear edit fixes it, give fix: the line to change (it can be a different line from the quote), the exact words to find in that line, and the new words. ' +
+    'When the fix is unclear, has several equal options, or is the writer\'s call, leave fix out: the note is advice only. ' +
     'Return {"issues": [{"line": "L12", "quote": "exact words from that line", "kind": "continuity|timeline|character|prop|logic|typo|format", "severity": "high|medium|low", ' +
-    '"problem": "one or two plain sentences", "suggestion": "the fix, in a few words", "replacement": "the exact text to put in place of the quote, written to match the script\'s voice and format", "related": ["L4"]}], "facts": ["facts this part establishes that later scenes must agree with, under 15 words each"]}. ' +
+    '"problem": "at most two short sentences", "suggestion": "the fix, in a few words", "fix": {"line": "L12", "find": "exact words in that line", "replace": "the new words, matching the script\'s voice and format"}, "related": ["L4"]}], ' +
+    '"facts": ["facts this part establishes that later scenes must agree with, under 15 words each"]}. ' +
     'Use an empty issues list when there are none.',
 });
 
@@ -104,6 +112,9 @@ interface NoteRow {
   problem: string;
   suggestion: string;
   replacement: string | null;
+  fix_element_id: string | null;
+  fix_quote: string | null;
+  fix_start: number | null;
   status: 'open' | 'accepted';
   accepter: string | null;
   accepted_at: string | null;
@@ -140,6 +151,9 @@ const toNote = (r: NoteRow): ReviewNote => ({
   problem: r.problem,
   suggestion: r.suggestion,
   replacement: r.replacement,
+  fixElementId: r.fix_element_id,
+  fixQuote: r.fix_quote,
+  fixStart: r.fix_start,
   status: r.status,
   acceptedBy: r.accepter,
   acceptedAt: r.accepted_at,
@@ -287,11 +301,39 @@ function bible(doc: ScreenplayDoc, all: Line[]): string {
 
 function acceptedBlock(accepted: ReviewNote[], refOf: Map<string, string>): string {
   if (!accepted.length) return '';
-  const rows = accepted.slice(-80).map((n) => `- ${refOf.get(n.elementId) ?? '(a line since removed)'} "${n.quote.slice(0, 120)}": ${n.problem}`);
+  const rows = accepted.slice(-80).map((n) => `- ${refOf.get(n.elementId) ?? '(a line since removed)'} "${n.quote.slice(0, 120)}": ${toRefs(n.problem, refOf)}`);
   return `THE WRITER HAS SEEN THESE AND IS NOT WORRIED ABOUT THEM. Do not raise them again, or the same point about other lines:\n${rows.join('\n')}`;
 }
 
 // ── checking the answer ──────────────────────────────────────────────────────
+
+/**
+ * Line ids in the model's text ("L108") become [[elementId]] tokens, so the
+ * page can show them as the line's place ("Scene 6 · Scene Heading") and link
+ * to it, and they still point at the right line after lines are added above.
+ */
+export function toTokens(text: string, byRef: Map<string, Line>): string {
+  return text.replace(/\b(?:lines?\s+)?L(\d{1,5})\b/gi, (m, n: string) => {
+    const l = byRef.get(`L${n}`);
+    return l ? `[[${l.el.id}]]` : 'another line';
+  });
+}
+
+/** [[elementId]] tokens back to line ids, for the model. */
+export function toRefs(text: string, refOf: Map<string, string>): string {
+  return text.replace(/\[\[([\w-]{1,40})\]\]/g, (_m, id: string) => refOf.get(id) ?? 'a removed line');
+}
+
+/** At most `max` characters, cut at the end of a sentence (or a word) rather than mid-word. */
+export function clipText(text: string, max: number): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const head = t.slice(0, max);
+  const end = Math.max(head.lastIndexOf('. '), head.lastIndexOf('! '), head.lastIndexOf('? '));
+  if (end > max * 0.5) return head.slice(0, end + 1);
+  const sp = head.lastIndexOf(' ');
+  return `${head.slice(0, sp > 0 ? sp : max)}…`;
+}
 
 const norm = (s: string) => s.toLowerCase().replace(/[\s"'“”‘’.,!?;:()\-–—]+/g, ' ').trim();
 
@@ -322,6 +364,30 @@ export function repeatsAccepted(n: Pick<Draft, 'elementId' | 'quote' | 'kind' | 
   });
 }
 
+type Fix = Pick<Draft, 'replacement' | 'fixElementId' | 'fixQuote' | 'fixStart'>;
+const NO_FIX: Fix = { replacement: null, fixElementId: null, fixQuote: null, fixStart: null };
+
+/**
+ * The proposed edit: {fix: {line, find, replace}}, or the older
+ * {replacement} for the note's own quote. Kept only when the words are
+ * found in that line and the new words differ.
+ */
+export function pickFix(i: Record<string, unknown>, line: Line, hit: { start: number; quote: string } | null, byRef: Map<string, Line>): Fix {
+  const f = i.fix && typeof i.fix === 'object' ? (i.fix as Record<string, unknown>) : null;
+  if (f && typeof f.replace === 'string') {
+    const ref = asString(f.line, 12).toUpperCase().replace(/^(\d)/, 'L$1');
+    const target = byRef.get(ref) ?? line;
+    const found = findQuote(target.el.text, asString(f.find, 1000));
+    const replace = f.replace.slice(0, 2000).trim();
+    if (!found || replace === found.quote.trim()) return NO_FIX;
+    // Its own words: no separate target.
+    if (target.el.id === line.el.id && hit && found.start === hit.start && found.quote === hit.quote) return { ...NO_FIX, replacement: replace };
+    return { replacement: replace, fixElementId: target.el.id, fixQuote: found.quote, fixStart: found.start };
+  }
+  const rawRep = typeof i.replacement === 'string' ? i.replacement.slice(0, 2000).trim() : null;
+  return hit && rawRep != null && rawRep !== hit.quote.trim() ? { ...NO_FIX, replacement: rawRep } : NO_FIX;
+}
+
 /** Turn the model's issues into notes pinned to real text, dropping what can't be pinned or was accepted. */
 export function toDrafts(raw: unknown, byRef: Map<string, Line>, accepted: ReviewNote[]): Draft[] {
   const list = Array.isArray(raw) ? raw : [];
@@ -331,7 +397,7 @@ export function toDrafts(raw: unknown, byRef: Map<string, Line>, accepted: Revie
     const i = x as Record<string, unknown>;
     const ref = asString(i.line, 12).toUpperCase().replace(/^(\d)/, 'L$1');
     const line = byRef.get(ref);
-    const problem = asString(i.problem, 600);
+    const problem = clipText(toTokens(typeof i.problem === 'string' ? i.problem : '', byRef), 1500);
     if (!line || !problem) continue;
     const text = line.el.text;
     const hit = findQuote(text, asString(i.quote, 400));
@@ -347,10 +413,18 @@ export function toDrafts(raw: unknown, byRef: Map<string, Line>, accepted: Revie
           .filter((id): id is string => !!id && id !== line.el.id),
       ),
     ].slice(0, 6);
-    // A replacement only makes sense against words found in the line, and only if it changes them.
-    const rawRep = typeof i.replacement === 'string' ? i.replacement.slice(0, 2000) : null;
-    const replacement = hit && rawRep != null && rawRep.trim() !== quote.trim() ? rawRep.trim() : null;
-    const d: Draft = { elementId: line.el.id, quote, start, related, kind, severity, problem, suggestion: asString(i.suggestion, 400), replacement };
+    const fix = pickFix(i, line, hit, byRef);
+    const d: Draft = {
+      elementId: line.el.id,
+      quote,
+      start,
+      related: fix.fixElementId && !related.includes(fix.fixElementId) ? [fix.fixElementId, ...related].slice(0, 6) : related,
+      kind,
+      severity,
+      problem,
+      suggestion: clipText(toTokens(typeof i.suggestion === 'string' ? i.suggestion : '', byRef), 600),
+      ...fix,
+    };
     if (repeatsAccepted(d, accepted)) continue;
     if (out.some((o) => o.elementId === d.elementId && norm(o.quote) === norm(d.quote) && o.kind === d.kind)) continue;
     out.push(d);
@@ -401,10 +475,12 @@ async function run(id: number): Promise<void> {
   db.transaction(() => {
     db.prepare("DELETE FROM screenplay_review_notes WHERE screenplay_id = ? AND status = 'open'").run(sp.id);
     const ins = db.prepare(
-      `INSERT INTO screenplay_review_notes (screenplay_id, review_id, element_id, quote, start_at, related, kind, severity, problem, suggestion, replacement)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO screenplay_review_notes (screenplay_id, review_id, element_id, quote, start_at, related, kind, severity, problem, suggestion, replacement, fix_element_id, fix_quote, fix_start)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
-    for (const d of found) ins.run(sp.id, id, d.elementId, d.quote, d.start, JSON.stringify(d.related), d.kind, d.severity, d.problem, d.suggestion, d.replacement);
+    for (const d of found) {
+      ins.run(sp.id, id, d.elementId, d.quote, d.start, JSON.stringify(d.related), d.kind, d.severity, d.problem, d.suggestion, d.replacement, d.fixElementId, d.fixQuote, d.fixStart);
+    }
   })();
   save(id, {
     status: 'done',
