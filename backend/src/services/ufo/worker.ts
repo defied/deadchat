@@ -12,6 +12,7 @@ const CPU_STAGES = STAGES.filter((s) => !GPU_STAGES.has(s));
 const GPU = [...GPU_STAGES] as Stage[];
 let running = false;
 let lastGpuStage: Stage | null = null;
+let trackerWarnedAt = 0;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -62,13 +63,20 @@ async function runOne(t: Task): Promise<void> {
   try {
     await runStage(t.stage, t.ref_id);
     await done(t.id);
+    if (t.stage === 'track') await setSetting('tracker_down', null).catch(() => undefined);
     console.log(`[ufo] ${t.stage} ${t.ref_id} done in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   } catch (e) {
     if (e instanceof GatewayError && e.retryable) {
-      // The GPU box is offline or lacks a model: not this task's fault. Wait, re-check models.
-      console.warn(`[ufo] ${t.stage} ${t.ref_id} waiting: ${e.message}`);
-      modelsOkAt = 0;
-      await defer(t, 120).catch(() => undefined);
+      // The GPU box is offline, lacks a model, or the tracker isn't running: not this task's
+      // fault. Wait (the tracker longer: it may not be installed yet) and re-check models.
+      const tracker = e.code === 'tracker_unreachable';
+      if (!tracker || Date.now() - trackerWarnedAt > 15 * 60_000) {
+        console.warn(`[ufo] ${t.stage} ${t.ref_id} waiting: ${e.message}`);
+        if (tracker) trackerWarnedAt = Date.now();
+      }
+      if (!tracker) modelsOkAt = 0;
+      await defer(t, tracker ? 15 * 60 : 120).catch(() => undefined);
+      if (tracker) await setSetting('tracker_down', { at: new Date().toISOString(), error: e.message }).catch(() => undefined);
       return;
     }
     const msg = e instanceof Error ? e.message : String(e);

@@ -6,6 +6,7 @@ import { q, one, vec, tx, ensureVectorIndexes } from './db';
 import { ufoConfig, dataPath } from './config';
 import * as files from './files';
 import * as gateway from './gateway';
+import { GatewayError } from './gateway';
 import { enqueue, enqueueMany, type Stage } from './tasks';
 import { EXTRACT_SYSTEM, windows, parseJsonReply, incidentsOf, toCase, dedupe, caseText, type CaseDraft, type PageText } from './extract';
 import { checkSky } from './known';
@@ -375,12 +376,19 @@ interface TrackerReply {
 export async function track(sourceId: number): Promise<void> {
   const s = await source(sourceId);
   if (!fs.existsSync(dataPath(s.path))) throw new Error('file is gone');
-  const r = await fetch(`${ufoConfig.trackerUrl}/track`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ path: s.path }),
-    signal: AbortSignal.timeout(60 * 60_000),
-  });
+  let r: Response;
+  try {
+    r = await fetch(`${ufoConfig.trackerUrl}/track`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: s.path }),
+      signal: AbortSignal.timeout(60 * 60_000),
+    });
+  } catch (e) {
+    // The tracker on the GPU box isn't running (or not installed yet): wait for it, don't fail.
+    throw new GatewayError(`tracker ${ufoConfig.trackerUrl} unreachable: ${(e as Error).message}`, 503, 'tracker_unreachable');
+  }
+  if (r.status >= 502) throw new GatewayError(`tracker HTTP ${r.status}`, 503, 'tracker_unreachable');
   if (!r.ok) throw new Error(`tracker HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const reply = (await r.json()) as TrackerReply;
   const main = reply.tracks

@@ -16,6 +16,7 @@ export interface UfoStatus {
   archivesToExtract: number;
   models: { ocr: string; extract: string; embed: string; vision: string; tracker: string | null };
   backend: string;
+  trackerDown: { at: string; error: string } | null;
   modelCheck: { at: string; backend: string; ok: boolean; results: Array<{ model: string; ok: boolean; where: string | null; note: string }> } | null;
   totals: {
     sources: number;

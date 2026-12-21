@@ -127,6 +127,11 @@ function PipelineBar() {
           {st.modelCheck.results.filter((r) => !r.ok).map((r) => `${r.model}: ${r.note}`).join(' · ')}. It checks again every few minutes.
         </Alert>
       )}
+      {st.trackerDown && (
+        <Alert kind="warn">
+          Video tracking is waiting: the tracker at {st.models.tracker} isn’t answering ({st.trackerDown.error.replace(/^tracker \S+ /, '')}). Install or start ufo-vision on the GPU box (deploy/gpu-box/ufo-vision); tracking resumes by itself within 15 minutes.
+        </Alert>
+      )}
       <div className="field-hint ufo-models">
         {st.paused ? 'Paused. ' : busy ? 'Working. Model calls wait while anyone is chatting or rendering. ' : 'Idle. '}
         Runs on <strong>{st.backend || 'any backend'}</strong>
