@@ -701,3 +701,56 @@ export async function deleteComment(id: number, commentId: number): Promise<Scre
   const { data } = await client.delete<{ comments: ScreenplayComment[] }>(`/api/screenplays/${id}/comments/${commentId}`);
   return data.comments;
 }
+
+// ── Script review: an LLM's notes on errors and inconsistencies ──────────
+
+export type ReviewKind = 'continuity' | 'timeline' | 'character' | 'prop' | 'logic' | 'typo' | 'format' | 'other';
+
+export interface ReviewNote {
+  id: number;
+  reviewId: number | null;
+  /** The script element it's pinned to (its text box is "el:<elementId>"). */
+  elementId: string;
+  quote: string;
+  start: number | null;
+  /** Other script elements it's about. */
+  related: string[];
+  kind: ReviewKind;
+  severity: 'high' | 'medium' | 'low';
+  problem: string;
+  suggestion: string;
+  /** Accepted: the writer has seen it and isn't worried; the reviewer won't raise it again. */
+  status: 'open' | 'accepted';
+  acceptedBy: string | null;
+  acceptedAt: string | null;
+  createdAt: string;
+}
+
+export interface ScriptReview {
+  id: number;
+  status: 'queued' | 'running' | 'done' | 'failed';
+  progress: string;
+  error: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface ReviewState {
+  review: ScriptReview | null;
+  notes: ReviewNote[];
+}
+
+export async function getReview(id: number): Promise<ReviewState> {
+  const { data } = await client.get<ReviewState>(`/api/screenplays/${id}/review`);
+  return data;
+}
+
+export async function startReview(id: number): Promise<ReviewState> {
+  const { data } = await client.post<ReviewState>(`/api/screenplays/${id}/review`);
+  return data;
+}
+
+export async function acceptReviewNote(id: number, noteId: number, accepted: boolean): Promise<ReviewState> {
+  const { data } = await client.patch<ReviewState>(`/api/screenplays/${id}/review/notes/${noteId}`, { accepted });
+  return data;
+}

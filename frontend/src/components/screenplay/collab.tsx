@@ -297,7 +297,7 @@ export function CommentsButton() {
 }
 
 /** Find a text box by its key and select the quote in it (nearest to where it was). */
-function reveal(field: string, quote: string, start: number | null): boolean {
+export function reveal(field: string, quote: string, start: number | null): boolean {
   const t = document.querySelector<TextBox>(`[data-comment-key="${esc(field)}"]`);
   if (!t) return false;
   t.scrollIntoView({ behavior: 'smooth', block: 'center' });
