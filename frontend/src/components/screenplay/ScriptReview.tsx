@@ -58,6 +58,29 @@ function placeOf(doc: ScreenplayDoc, elementId: string): string {
   return 'A line since removed';
 }
 
+/** Where a note's edit goes: its own words, or another line's. */
+function fixOf(n: ReviewNote) {
+  return n.fixElementId ? { elementId: n.fixElementId, quote: n.fixQuote ?? '', start: n.fixStart } : { elementId: n.elementId, quote: n.quote, start: n.start };
+}
+
+/** The reviewer's text, with [[elementId]] line references shown as links to the line ("Scene 6 · Scene Heading"). */
+function Rich({ text, doc, onLine }: { text: string; doc: ScreenplayDoc; onLine: (elementId: string) => void }) {
+  const parts = text.split(/\[\[([\w-]{1,40})\]\]/);
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 === 0 ? (
+          p
+        ) : (
+          <button key={i} className="link-btn sp-review-line" onClick={() => onLine(p)}>
+            {placeOf(doc, p)}
+          </button>
+        ),
+      )}
+    </>
+  );
+}
+
 /** The review mark under a point on screen: the note ids and the rectangle hit. */
 function markAt(x: number, y: number): { ids: number[]; rect: DOMRect } | null {
   for (const m of document.querySelectorAll<HTMLElement>('.sp-hl-layer.review mark')) {
@@ -186,7 +209,11 @@ export function ReviewProvider({
       }
     };
     // The box is placed by the page; scrolling moves the words out from under it.
-    const onScroll = () => setHover((h) => (h && !overBox.current ? null : h));
+    const onScroll = (e: Event) => {
+      // Scrolling a long note inside its box keeps it open.
+      if (e.target instanceof Element && e.target.closest('.sp-review-box')) return;
+      setHover((h) => (h && !overBox.current ? null : h));
+    };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('click', onClick);
     window.addEventListener('scroll', onScroll, true);
@@ -268,7 +295,8 @@ export function ReviewProvider({
           doc={doc}
           onClose={() => setApproving(null)}
           onApply={async (after) => {
-            update((d) => ({ ...d, elements: d.elements.map((e) => (e.id === approving.elementId ? { ...e, text: after } : e)) }), `review:${approving.id}`);
+            const target = fixOf(approving).elementId;
+            update((d) => ({ ...d, elements: d.elements.map((e) => (e.id === target ? { ...e, text: after } : e)) }), `review:${approving.id}`);
             await run(() => api.markReviewNoteApplied(screenplayId, approving.id));
             setApproving(null);
           }}
@@ -333,13 +361,19 @@ function NoteBox({
         <span className={`sp-review-kind k-${note.kind}`}>{KIND_LABEL[note.kind]}</span>
         <span className="sp-review-sev">{note.severity} priority</span>
       </div>
-      <p className="sp-review-problem">{note.problem}</p>
-      {note.replacement != null ? (
+      <p className="sp-review-problem">
+        <Rich text={note.problem} doc={doc} onLine={onRelated} />
+      </p>
+      {note.suggestion && (
         <p className="sp-review-fix">
-          Suggested: <del>{note.quote}</del> → <ins>{note.replacement || '(remove it)'}</ins>
+          Suggested: <Rich text={note.suggestion} doc={doc} onLine={onRelated} />
         </p>
-      ) : (
-        note.suggestion && <p className="sp-review-fix">Suggested: {note.suggestion}</p>
+      )}
+      {note.replacement != null && (
+        <p className="sp-review-fix">
+          Change{note.fixElementId && note.fixElementId !== note.elementId ? ` in ${placeOf(doc, note.fixElementId)}` : ''}: <del>{fixOf(note).quote}</del> →{' '}
+          <ins>{note.replacement || '(remove it)'}</ins>
+        </p>
       )}
       {related.length > 0 && (
         <div className="sp-review-related">
@@ -370,9 +404,10 @@ function NoteBox({
 /** Side by side: the line as it is, and as it will be. A second approval applies it. */
 function DiffWindow({ note, doc, onClose, onApply }: { note: ReviewNote; doc: ScreenplayDoc; onClose: () => void; onApply: (after: string) => Promise<void> }) {
   const [busy, setBusy] = useState(false);
-  const el = doc.elements.find((e) => e.id === note.elementId);
+  const fix = fixOf(note);
+  const el = doc.elements.find((e) => e.id === fix.elementId);
   const before = el?.text ?? '';
-  const after = el ? applyReplacement(before, note.quote, note.start, note.replacement ?? '', locate) : null;
+  const after = el ? applyReplacement(before, fix.quote, fix.start, note.replacement ?? '', locate) : null;
   const parts = after != null ? diffWords(before, after) : [];
   return (
     <Modal
@@ -403,7 +438,7 @@ function DiffWindow({ note, doc, onClose, onApply }: { note: ReviewNote; doc: Sc
       }
     >
       <p className="field-hint">
-        {placeOf(doc, note.elementId)} · {note.problem}
+        Changing {placeOf(doc, fix.elementId)} · {note.problem.replace(/\[\[([\w-]{1,40})\]\]/g, (_m, id: string) => placeOf(doc, id))}
       </p>
       {after == null ? (
         <p className="sp-shot-warn">This line has changed since the review, so the change can’t be applied. Run the review again to get a fresh suggestion.</p>

@@ -76,7 +76,7 @@ test('quotes are found exactly or ignoring case; unknown lines and empty problem
   );
   assert.equal(out.length, 2);
   assert.deepEqual(out[0], {
-    elementId: 'd', quote: 'right hand', start: 29, related: ['b'], kind: 'continuity', severity: 'high', problem: 'She cut her left hand.', suggestion: '', replacement: null,
+    elementId: 'd', quote: 'right hand', start: 29, related: ['b'], kind: 'continuity', severity: 'high', problem: 'She cut her left hand.', suggestion: '', replacement: null, fixElementId: null, fixQuote: null, fixStart: null,
   });
   // Words it can't find: the note covers the whole line.
   assert.equal(out[1].quote, 'MAIA');
@@ -96,6 +96,36 @@ test('a replacement is kept only for words found in the line, and only when it c
     [],
   );
   assert.deepEqual(out.map((d) => d.replacement), ['left hand', 'MAYA', null, null]);
+});
+
+test('a fix can be in another line; line ids become tokens; long text is cut at a sentence, not mid-word', () => {
+  const byRef = new Map(review.lines(doc()).map((l) => [l.ref, l]));
+  const [d] = review.toDrafts(
+    [
+      {
+        line: 'L4', quote: 'Maya waves', kind: 'continuity', severity: 'high',
+        problem: 'She is outside in daylight, but L3 says night in line L1. ' + 'More words here. '.repeat(120),
+        suggestion: 'Change L3.',
+        fix: { line: 'L3', find: 'DAY', replace: 'NIGHT' },
+      },
+    ],
+    byRef,
+    [],
+  );
+  assert.equal(d.elementId, 'd');
+  assert.deepEqual([d.fixElementId, d.fixQuote, d.fixStart, d.replacement], ['c', 'DAY', 14, 'NIGHT']);
+  assert.ok(d.related.includes('c'), 'the fix line is linked');
+  assert.match(d.problem, /^She is outside in daylight, but \[\[c\]\] says night in \[\[a\]\]\./);
+  assert.ok(d.problem.length <= 1500 && d.problem.endsWith('.'));
+  assert.equal(d.suggestion, 'Change [[c]].');
+  assert.equal(review.toRefs(d.suggestion, new Map([['c', 'L3']])), 'Change L3.');
+  assert.equal(review.toTokens('see L999', byRef), 'see another line');
+  // A fix on the note's own words needs no separate target; a fix whose words aren't there is dropped.
+  const own = review.toDrafts([{ line: 'L5', quote: 'MAIA', problem: 'Spelling.', fix: { line: 'L5', find: 'MAIA', replace: 'MAYA' } }], byRef, [])[0];
+  assert.deepEqual([own.replacement, own.fixElementId], ['MAYA', null]);
+  const gone = review.toDrafts([{ line: 'L5', quote: 'MAIA', problem: 'Spelling.', fix: { line: 'L3', find: 'nowhere', replace: 'x' } }], byRef, [])[0];
+  assert.equal(gone.replacement, null);
+  assert.equal(review.clipText('word '.repeat(10), 12), 'word word…');
 });
 
 test('a review pins notes, accepted notes are kept and told to the next review, and never come back', async () => {
