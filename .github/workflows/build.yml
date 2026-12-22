@@ -46,7 +46,7 @@ jobs:
         run: echo "sha=${GITHUB_SHA::12}" >> $GITHUB_OUTPUT
 
       - name: Build and push backend
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/docker/backend.Dockerfile
@@ -64,7 +64,7 @@ jobs:
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
       - name: Build and push frontend
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/docker/frontend.Dockerfile
@@ -84,7 +84,7 @@ jobs:
       # The UFO tracker. Same package as the backend (vision-<sha> tags) so the cluster can pull
       # it without credentials, like the backend.
       - name: Build and push UFO tracker
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/docker/ufo-vision.Dockerfile
