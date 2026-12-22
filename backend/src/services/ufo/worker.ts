@@ -3,9 +3,10 @@
 // share one GPU. Pausing (from the UFO Files tab or MCP) is checked between tasks.
 
 import { migrate, getSetting, setSetting, q } from './db';
-import { claim, done, failed, defer, resetStale, GPU_STAGES, STAGES, type Stage, type Task } from './tasks';
+import { claim, done, enqueue, failed, defer, resetStale, GPU_STAGES, STAGES, type Stage, type Task } from './tasks';
 import { runStage } from './pipeline';
 import { ufoConfig } from './config';
+import { TRIAGE_KEY } from './relevance';
 import { ensureModel, GatewayError, type ModelCheck } from './gateway';
 
 const CPU_STAGES = STAGES.filter((s) => !GPU_STAGES.has(s));
@@ -119,6 +120,13 @@ async function loop(stages: Stage[], name: string): Promise<void> {
   }
 }
 
+/** Queue a one-off task, again only when what it depends on changes. */
+async function enqueueOnce(stage: Stage, key: string): Promise<void> {
+  if ((await getSetting<string | null>(`once_${stage}`, null)) === key) return;
+  await enqueue(stage, 0, 0, true);
+  await setSetting(`once_${stage}`, key);
+}
+
 export async function startUfoWorker(): Promise<void> {
   if (running) return;
   await migrate();
@@ -132,7 +140,12 @@ export async function startUfoWorker(): Promise<void> {
       `embed ${ufoConfig.embedModel}, vision ${ufoConfig.visionModel}, tracker ${ufoConfig.trackerUrl || 'off'}, ` +
       `pinned to ${ufoConfig.backend || 'any backend'}`,
   );
-  for (let i = 0; i < ufoConfig.cpuConcurrency; i++) void loop(CPU_STAGES, `cpu${i}`);
+  await enqueueOnce('triage', TRIAGE_KEY());
+  await enqueueOnce('compare', `1:${ufoConfig.extractModel}`);
+  for (let i = 0; i < ufoConfig.cpuConcurrency; i++) {
+    // The tracker takes one video at a time, so one loop is enough; the others stay free for quick work.
+    void loop(i === 0 ? CPU_STAGES : CPU_STAGES.filter((s) => s !== 'track'), `cpu${i}`);
+  }
   void loop(GPU, 'gpu');
 }
 

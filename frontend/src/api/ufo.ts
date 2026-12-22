@@ -10,6 +10,12 @@ export interface StageCount {
   failed: number;
 }
 
+interface ModeResult {
+  seconds: number;
+  incidents: number;
+  verified: number;
+}
+
 export interface UfoStatus {
   paused: boolean;
   dataDir: string;
@@ -30,6 +36,10 @@ export interface UfoStatus {
     media: number;
     bytes: string;
   };
+  extracting: { path: string; part: number; parts: number; pages: number; started: string; partStarted: string } | null;
+  thinking: boolean;
+  thinkingCheck: { at: string; passages: number; off: ModeResult; on: ModeResult } | null;
+  skipped: { documents: number; pages: number; readAll: boolean };
   stages: StageCount[];
   failures: Array<{ stage: string; ref_id: number; error: string; finished_at: string }>;
 }
@@ -152,7 +162,7 @@ export interface MediaItem {
 }
 
 export const getStatus = async (): Promise<UfoStatus> => (await client.get('/api/ufo/status')).data;
-export const pipeline = async (action: 'pause' | 'resume' | 'scan' | 'retry'): Promise<unknown> => (await client.post(`/api/ufo/pipeline/${action}`, {})).data;
+export const pipeline = async (action: 'pause' | 'resume' | 'scan' | 'retry' | 'read-skipped'): Promise<unknown> => (await client.post(`/api/ufo/pipeline/${action}`, {})).data;
 
 export async function searchCases(f: CaseFilters): Promise<{ total: number; cases: CaseSummary[] }> {
   const params: Record<string, string> = {};

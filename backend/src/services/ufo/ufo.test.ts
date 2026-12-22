@@ -168,3 +168,17 @@ test('MCP: initialize, tools/list, unknown method, notifications, bad arguments'
   assert.equal(r.isError, false);
   assert.match(r.content[0].text, /"sky"/);
 });
+
+test('relevance: sightings and their neighbours are read, paperwork is skipped, wording overrides a low score', () => {
+  const { pagesToRead, readsLikeSighting } = require('./relevance') as typeof import('./relevance');
+  const page = (page_no: number, text: string, relevance: number | null) => ({ page_no, text, relevance });
+  const filler = 'Routing slip and distribution list for the attached correspondence.';
+  const pages = [
+    page(1, filler, -0.3), page(2, filler, -0.3), page(3, filler, 0.1), page(4, filler, -0.3), page(5, filler, -0.3), page(6, filler, -0.3),
+    page(7, 'The witness reported that he saw a very bright light over the hangar.', -0.3), page(8, filler, -0.3), page(9, filler, -0.3), page(10, '[no text]', null),
+  ];
+  assert.deepEqual([...pagesToRead(pages, -0.02)].sort((a, b) => a - b), [2, 3, 4, 6, 7, 8]);
+  assert.ok(pagesToRead([page(1, filler, null)], -0.02).has(1), 'a page without a score is read');
+  assert.ok(readsLikeSighting('an unidentified object was observed by radar'));
+  assert.ok(!readsLikeSighting('The committee will review the budget for office equipment.'));
+});
