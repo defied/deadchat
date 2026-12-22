@@ -180,6 +180,26 @@ CREATE INDEX tasks_ready ON tasks(status, priority DESC, id) WHERE status = 'que
 CREATE TABLE settings (key text PRIMARY KEY, value jsonb NOT NULL);
 `,
   },
+  {
+    id: 2,
+    sql: `
+-- How much more a page looks like a sighting report than like paperwork (relevance.ts).
+-- Its own table: updating pages would rewrite each row's entry in the vector index.
+CREATE TABLE page_scores (
+  page_id    bigint PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE,
+  relevance  real NOT NULL
+);
+
+-- Finished parts of a document that's still being read, so a restart picks up where it stopped.
+CREATE TABLE extract_parts (
+  source_id  bigint NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  part       text NOT NULL,                   -- hash of the model, thinking mode and text
+  incidents  jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (source_id, part)
+);
+`,
+  },
 ];
 
 let migrated: Promise<void> | null = null;

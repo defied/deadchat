@@ -16,7 +16,9 @@ const STAGE_LABEL: Record<string, string> = {
   register: 'Hash & dedupe',
   split: 'Split pages',
   ocr: 'OCR',
+  triage: 'Score pages',
   extract: 'Extract cases',
+  compare: 'Thinking check',
   embed_pages: 'Index pages',
   embed_case: 'Index cases',
   link: 'Link cases',
@@ -61,6 +63,12 @@ function bytes(n: string | number): string {
   if (v >= 1e9) return `${(v / 1e9).toFixed(1)} GB`;
   return `${(v / 1e6).toFixed(0)} MB`;
 }
+
+const duration = (s: number) => (s < 90 ? `${Math.round(s)} s` : `${(s / 60).toFixed(1)} min`);
+const minutesAgo = (iso: string) => {
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
+  return m < 1 ? 'just now' : `${m} min ago`;
+};
 
 // ---------- pipeline status ----------
 
@@ -121,6 +129,24 @@ function PipelineBar() {
           );
         })}
       </div>
+      {st.extracting && (
+        <div className="field-hint">
+          Reading <strong>{st.extracting.path.split('/').pop()}</strong>: part {st.extracting.part} of {st.extracting.parts} ({st.extracting.pages.toLocaleString()} pages), this part started {minutesAgo(st.extracting.partStarted)}.
+        </div>
+      )}
+      {st.skipped.pages > 0 && (
+        <div className="field-hint">
+          {st.skipped.pages.toLocaleString()} pages in {st.skipped.documents.toLocaleString()} documents were not read for cases because they don’t look like sightings. They’re still searchable.{' '}
+          {st.skipped.readAll ? 'They’re queued to be read last.' : (
+            <button className="link-btn" onClick={() => act.mutate('read-skipped')} disabled={act.isPending}>Read skipped pages too</button>
+          )}
+        </div>
+      )}
+      {st.thinkingCheck && (
+        <div className="field-hint">
+          Thinking check on {st.thinkingCheck.passages} passages: off found {st.thinkingCheck.off.incidents} incidents with {st.thinkingCheck.off.verified} verified quotes in {duration(st.thinkingCheck.off.seconds)}; on found {st.thinkingCheck.on.incidents} with {st.thinkingCheck.on.verified} in {duration(st.thinkingCheck.on.seconds)}. Extraction runs with thinking {st.thinking ? 'on' : 'off'}.
+        </div>
+      )}
       {st.modelCheck && !st.modelCheck.ok && (
         <Alert>
           Model work is waiting: not every model is ready on {st.modelCheck.backend}.{' '}

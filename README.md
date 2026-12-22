@@ -212,7 +212,11 @@ and page it came from. If the quote isn't in the transcript, the field is marked
 1. Scan the data folder and hash each file; identical files are kept once.
 2. Split documents into pages. A PDF page uses its own text layer when it has one; anything else is
    OCR'd with `UFO_OCR_MODEL`.
-3. Extract incidents with `UFO_EXTRACT_MODEL`, check every quote against the page, and convert local
+3. Pick the pages that look like sightings (closer to example reports than to example paperwork, or
+   wording like "saw a light") plus their neighbours; the likeliest documents go first. The rest stay
+   searchable, and **Read skipped pages too** in the tab sends them later. `UFO_RELEVANCE_MARGIN`
+   (default -0.02, lower keeps more) tunes it; `UFO_EXTRACT_ALL_PAGES=true` turns it off.
+   Then extract incidents with `UFO_EXTRACT_MODEL` (thinking off unless `UFO_THINKING=true`), check every quote against the page, and convert local
    times to UTC.
 4. Embed pages and cases with `UFO_EMBED_MODEL` for meaning-based search.
 5. Link cases across documents. *same incident* means same day, within 150 km, with loosely similar

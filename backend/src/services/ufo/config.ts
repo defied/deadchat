@@ -43,6 +43,12 @@ export const ufoConfig = {
   ocrDpi: parseInt(env('UFO_OCR_DPI', '150')),
   /** Characters of transcript sent to the extraction model at once. */
   extractWindowChars: parseInt(env('UFO_EXTRACT_WINDOW_CHARS', '14000')),
+  /** Let models "think" before they answer. Slower by a lot, and extraction checks every quote anyway. */
+  thinking: env('UFO_THINKING', 'false') === 'true',
+  /** Send every page to the extraction model, not only those that look like sightings. */
+  extractAllPages: env('UFO_EXTRACT_ALL_PAGES', 'false') === 'true',
+  /** How much closer to a sighting report than to paperwork a page must be. Lower keeps more pages. */
+  relevanceMargin: parseFloat(env('UFO_RELEVANCE_MARGIN', '-0.02')),
   /** Also embed every page, for full-text semantic search (more GPU time). */
   embedPages: env('UFO_EMBED_PAGES', 'true') !== 'false',
   /** Worker concurrency for CPU stages (hashing, splitting PDFs). GPU stages always run one at a time. */

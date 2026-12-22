@@ -1,15 +1,17 @@
 // What each pipeline stage does. A stage takes one thing (a file, page or case), does its work,
 // writes the result and queues whatever comes next. Every stage can be re-run safely.
 
-import { fetchError, isTimeout } from '../../httpTimeouts';
+import { createHash } from 'crypto';
 import fs from 'fs';
-import { q, one, vec, tx, ensureVectorIndexes } from './db';
+import { fetchError, isTimeout } from '../../httpTimeouts';
+import { q, one, vec, tx, ensureVectorIndexes, getSetting, setSetting } from './db';
+import { pagesToRead, scorePages, triage } from './relevance';
 import { ufoConfig, dataPath } from './config';
 import * as files from './files';
 import * as gateway from './gateway';
 import { GatewayError } from './gateway';
 import { enqueue, enqueueMany, type Stage } from './tasks';
-import { EXTRACT_SYSTEM, windows, parseJsonReply, incidentsOf, toCase, dedupe, caseText, type CaseDraft, type PageText } from './extract';
+import { EXTRACT_SYSTEM, windows, parseJsonReply, incidentsOf, toCase, dedupe, caseText, type CaseDraft, type PageText, type RawIncident } from './extract';
 import { checkSky } from './known';
 import { features, describe, type Track } from './trajectory';
 
@@ -161,22 +163,50 @@ const CASE_COLS = [
   'elevation_deg', 'witnesses_count', 'witness_types', 'sensors', 'weather', 'official_explanation', 'agency', 'evidence', 'unverified_fields',
 ] as const;
 
+/** What the model found in one stretch of a document. */
+async function readWindow(s: { path: string; pages: number | null }, w: { from: number; to: number; text: string }, thinking = ufoConfig.thinking): Promise<RawIncident[]> {
+  const reply = await gateway.chat({
+    model: ufoConfig.extractModel,
+    system: EXTRACT_SYSTEM,
+    user: `Record: ${s.path}\nPages ${w.from}-${w.to} of ${s.pages ?? '?'}.\n\nTranscript:\n${w.text}`,
+    maxTokens: 8000,
+    thinking,
+  });
+  try {
+    return incidentsOf(parseJsonReply(reply));
+  } catch (e) {
+    throw new Error(`could not read the model's JSON for pages ${w.from}-${w.to}: ${(e as Error).message}`);
+  }
+}
+
+/** The pages of a document to send to the extraction model. */
+async function pagesForExtract(sourceId: number): Promise<{ all: number; send: PageText[] }> {
+  const read = () => q<PageText & { relevance: number | null; embedded: boolean }>(
+    'SELECT p.page_no, p.text, s.relevance, p.embedding IS NOT NULL AS embedded FROM pages p LEFT JOIN page_scores s ON s.page_id = p.id WHERE p.source_id = $1 ORDER BY p.page_no', [sourceId]);
+  let pages = await read();
+  if (ufoConfig.extractAllPages || !ufoConfig.embedPages || (await getSetting('extract_all', false))) return { all: pages.length, send: pages };
+  if (pages.some((p) => !p.embedded || p.relevance === null)) {
+    await embedPages(sourceId);
+    await scorePages(sourceId);
+    pages = await read();
+  }
+  const keep = pagesToRead(pages, ufoConfig.relevanceMargin);
+  return { all: pages.length, send: pages.filter((p) => keep.has(p.page_no)) };
+}
+
 export async function extract(sourceId: number): Promise<number> {
   const s = await source(sourceId);
-  const pages = await q<PageText>('SELECT page_no, text FROM pages WHERE source_id = $1 ORDER BY page_no', [sourceId]);
+  const { all, send: pages } = await pagesForExtract(sourceId);
   const drafts: CaseDraft[] = [];
-  for (const w of windows(pages, ufoConfig.extractWindowChars)) {
-    const reply = await gateway.chat({
-      model: ufoConfig.extractModel,
-      system: EXTRACT_SYSTEM,
-      user: `Record: ${s.path}\nPages ${w.from}-${w.to} of ${s.pages ?? '?'}.\n\nTranscript:\n${w.text}`,
-      maxTokens: 8000,
-    });
-    let incidents;
-    try {
-      incidents = incidentsOf(parseJsonReply(reply));
-    } catch (e) {
-      throw new Error(`could not read the model's JSON for pages ${w.from}-${w.to}: ${(e as Error).message}`);
+  const parts = windows(pages, ufoConfig.extractWindowChars);
+  const started = new Date().toISOString();
+  for (const [i, w] of parts.entries()) {
+    await setSetting('extract_progress', { path: s.path, part: i + 1, parts: parts.length, pages: pages.length, started, partStarted: new Date().toISOString() });
+    const part = createHash('sha256').update(`${ufoConfig.extractModel}|${ufoConfig.thinking}|${w.text}`).digest('hex').slice(0, 32);
+    const saved = await one<{ incidents: RawIncident[] }>('SELECT incidents FROM extract_parts WHERE source_id = $1 AND part = $2', [sourceId, part]);
+    const incidents = saved?.incidents ?? (await readWindow(s, w));
+    if (!saved) {
+      await q('INSERT INTO extract_parts (source_id, part, incidents) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [sourceId, part, JSON.stringify(incidents)]);
     }
     const inWindow = pages.filter((p) => p.page_no >= w.from && p.page_no <= w.to);
     for (const raw of incidents) {
@@ -197,11 +227,42 @@ export async function extract(sourceId: number): Promise<number> {
       );
       out.push(r.rows[0].id);
     }
+    await c.query('DELETE FROM extract_parts WHERE source_id = $1', [sourceId]);
+    await c.query(`UPDATE sources SET meta = meta || jsonb_build_object('extract_pages', $2::int, 'extract_skipped', $3::int) WHERE id = $1`, [sourceId, pages.length, all - pages.length]);
     return out;
   });
   await enqueueMany('embed_case', ids);
   await enqueueMany('known', ids);
   return ids.length;
+}
+
+/**
+ * One-off check that turning thinking off doesn't lose incidents: read a few passages that already
+ * gave cases both ways and record the time and what was found. Changes no cases.
+ */
+export async function compareThinking(): Promise<void> {
+  const picks = await q<{ source_id: number; page_from: number }>(
+    'SELECT DISTINCT ON (source_id) source_id::int, page_from FROM cases WHERE page_from IS NOT NULL ORDER BY source_id, id LIMIT 5');
+  const total = { off: { seconds: 0, incidents: 0, verified: 0 }, on: { seconds: 0, incidents: 0, verified: 0 } };
+  for (const c of picks) {
+    const s = await source(c.source_id);
+    const pages = await q<PageText>('SELECT page_no, text FROM pages WHERE source_id = $1 ORDER BY page_no', [c.source_id]);
+    const w = windows(pages, ufoConfig.extractWindowChars).find((x) => c.page_from >= x.from && c.page_from <= x.to);
+    if (!w) continue;
+    for (const mode of ['off', 'on'] as const) {
+      const t = Date.now();
+      // A reply that can't be read (thinking used up the space) counts as finding nothing.
+      const found = await readWindow(s, w, mode === 'on').catch((e) => {
+        if (e instanceof gateway.GatewayError) throw e;
+        return [] as RawIncident[];
+      });
+      const cases = dedupe(found.map((r) => toCase(r, pages)).filter((d): d is CaseDraft => !!d));
+      total[mode].seconds += (Date.now() - t) / 1000;
+      total[mode].incidents += cases.length;
+      total[mode].verified += cases.reduce((n, d) => n + Object.values(d.evidence).filter((e) => e.verified).length, 0);
+    }
+  }
+  if (picks.length) await setSetting('thinking_check', { at: new Date().toISOString(), passages: picks.length, ...total });
 }
 
 // ---------- embeddings and links ----------
@@ -418,6 +479,10 @@ export async function runStage(stage: Stage, ref: number): Promise<void> {
       return split(ref);
     case 'ocr':
       return ocr(ref);
+    case 'triage':
+      return triage();
+    case 'compare':
+      return compareThinking();
     case 'extract':
       await extract(ref);
       return;

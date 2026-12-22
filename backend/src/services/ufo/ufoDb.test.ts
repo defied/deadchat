@@ -104,6 +104,9 @@ function incidentFor(raw: string): unknown[] {
 }
 
 const calls: string[] = [];
+const efforts: unknown[] = [];
+const extracts: string[] = []; // transcripts sent to the extraction model
+let failAt = 0; // reply with nonsense to this one
 const installed = new Set(['qwen3.8:27b']);
 let gateway: http.Server;
 let tracker: http.Server;
@@ -140,6 +143,7 @@ async function startFakes(): Promise<void> {
       calls.push(`embed:${req.headers['x-deadchat-priority'] ?? 'interactive'}`);
       return reply({ data: (b.input as string[]).map((t, index) => ({ index, embedding: bagVector(t) })) });
     }
+    efforts.push(b.reasoning_effort);
     const msgs = b.messages as Array<{ role: string; content: unknown }>;
     const user = msgs[msgs.length - 1].content;
     const text = typeof user === 'string' ? user : (user as Array<{ type: string; text?: string }>).find((p) => p.type === 'text')?.text ?? '';
@@ -153,7 +157,8 @@ async function startFakes(): Promise<void> {
       out = 'Infrared footage. One bright point moves left to right across the frame at steady speed.';
     } else if (msgs[0].role === 'system' && String(msgs[0].content).includes('declassified government records')) {
       calls.push(`extract:${b.model}`);
-      out = '```json\n' + JSON.stringify({ incidents: incidentFor(text) }) + '\n```';
+      extracts.push(text);
+      out = extracts.length === failAt ? 'Sorry, I cannot do that.' : '```json\n' + JSON.stringify({ incidents: incidentFor(text) }) + '\n```';
     }
     reply({ choices: [{ message: { content: out } }] });
   });
@@ -317,6 +322,55 @@ test('pipeline: scan → register → split/OCR → extract → embed → link �
   await startScan();
   const again = await drain();
   assert.equal(again.ran, 1);
+});
+
+test('extraction: thinking is off, paperwork is skipped, finished parts survive a restart, links before videos', { skip }, async () => {
+  const { q, one, setSetting } = require('./db') as typeof import('./db');
+  const { extract, compareThinking } = require('./pipeline') as typeof import('./pipeline');
+  const { claim, enqueue } = require('./tasks') as typeof import('./tasks');
+  const store = require('./store') as typeof import('./store');
+  assert.ok(efforts.length && efforts.every((e: unknown) => e === "none"), 'every pipeline chat call turned thinking off');
+
+  // A long document: one sighting page in the middle of paperwork.
+  const paper = 'Memorandum. Subject: distribution list. Copies to the following offices. Please acknowledge receipt and return the attached routing slip. ';
+  const src = await one<{ id: number }>("INSERT INTO sources (path, bytes, kind, pages, status) VALUES ('nara/long.pdf', 1, 'pdf', 30, 'ready') RETURNING id::int");
+  for (let i = 1; i <= 30; i++) await q('INSERT INTO pages (source_id, page_no, text, text_from) VALUES ($1, $2, $3, $4)', [src!.id, i, i === 15 ? HOLLOMAN : paper.repeat(8), 'text-layer']);
+  let sent = extracts.length;
+  assert.equal(await extract(src!.id), 1);
+  assert.equal(extracts.length, sent + 1);
+  assert.deepEqual(extracts.at(-1)!.match(/\[\[page \d+\]\]/g), ['[[page 14]]', '[[page 15]]', '[[page 16]]']);
+  assert.equal((await store.status()).skipped.pages >= 27, true);
+
+  // Everything, on request: several parts. The second fails once; the first isn't asked again.
+  assert.ok((await store.readSkipped()) >= 0);
+  sent = extracts.length;
+  failAt = sent + 2;
+  await assert.rejects(extract(src!.id), /could not read the model's JSON/);
+  assert.equal(extracts.length, sent + 2);
+  failAt = 0;
+  assert.equal(await extract(src!.id), 1);
+  const full = extracts.slice(sent);
+  assert.equal(new Set(full).size, full.length - 1, 'only the failed part was sent twice');
+  assert.equal((await one<{ n: number }>('SELECT count(*)::int AS n FROM extract_parts'))!.n, 0);
+
+  // The thinking check reads both ways and changes no cases.
+  const before = await one<{ n: number }>('SELECT count(*)::int AS n FROM cases');
+  await compareThinking();
+  const check = (await store.status()).thinkingCheck!;
+  assert.ok(check.passages >= 3 && check.off.incidents === check.on.incidents && check.off.verified > 0);
+  assert.ok((efforts as unknown[]).some((e) => e === undefined));
+  assert.deepEqual(await one('SELECT count(*)::int AS n FROM cases'), before);
+
+  await q('DELETE FROM tasks');
+  await enqueue('track', 1);
+  await enqueue('link', 1);
+  assert.equal((await claim(['link', 'track']))!.stage, 'link');
+  await enqueue('extract', 1);
+  await enqueue('triage');
+  assert.equal((await claim(['extract', 'compare', 'triage']))!.stage, 'triage');
+  await q('DELETE FROM tasks');
+  await q('DELETE FROM sources WHERE id = $1', [src!.id]);
+  await setSetting('extract_all', false);
 });
 
 test('models: installed, served by LM Studio, or pulled onto the GPU box; failures are retryable', { skip }, async () => {

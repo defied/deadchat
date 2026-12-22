@@ -31,6 +31,26 @@ export interface CaseSummary {
 const SUMMARY_COLS = `c.id::int, c.title, c.summary, c.occurred_at, c.occurred_precision, c.location_text, c.lat, c.lon, c.shape,
   c.official_explanation, c.agency, c.source_id::int, s.path AS source_path, c.page_from`;
 
+interface ExtractProgress {
+  path: string;
+  part: number;
+  parts: number;
+  pages: number;
+  started: string;
+  partStarted: string;
+}
+interface ModeResult {
+  seconds: number;
+  incidents: number;
+  verified: number;
+}
+interface ThinkingCheck {
+  at: string;
+  passages: number;
+  off: ModeResult;
+  on: ModeResult;
+}
+
 export async function status() {
   const [stages, failures, totals, paused, archives, modelCheck, trackerDown] = await Promise.all([
     counts(),
@@ -53,7 +73,19 @@ export async function status() {
     getSetting<{ at: string; backend: string; ok: boolean; results: Array<{ model: string; ok: boolean; where: string | null; note: string }> } | null>('model_check', null),
     getSetting<{ at: string; error: string } | null>('tracker_down', null),
   ]);
+  const running = stages.find((s) => s.stage === 'extract')?.running ? await getSetting<ExtractProgress | null>('extract_progress', null) : null;
+  const [thinkingCheck, readAll, skipped] = await Promise.all([
+    getSetting<ThinkingCheck | null>('thinking_check', null),
+    getSetting('extract_all', false),
+    one<{ documents: number; pages: number }>(
+      `SELECT count(*)::int AS documents, coalesce(sum((meta->>'extract_skipped')::int), 0)::int AS pages FROM sources WHERE (meta->>'extract_skipped')::int > 0`,
+    ),
+  ]);
   return {
+    extracting: running,
+    thinking: ufoConfig.thinking,
+    thinkingCheck,
+    skipped: { ...skipped!, readAll: readAll || ufoConfig.extractAllPages },
     paused,
     dataDir: ufoConfig.dataDir,
     archivesToExtract: archives,
@@ -73,6 +105,16 @@ export async function setPaused(paused: boolean): Promise<void> {
 
 export async function startScan(): Promise<void> {
   await enqueue('scan', 0, 10, true);
+}
+
+/** Read the pages that were skipped as unlikely to hold a sighting: re-read their documents in full, after everything else. */
+export async function readSkipped(): Promise<number> {
+  await setSetting('extract_all', true);
+  const r = await q(
+    `UPDATE tasks SET status = 'queued', attempts = 0, error = NULL, run_after = now(), priority = -200
+     WHERE stage = 'extract' AND status = 'done' AND ref_id IN (SELECT id FROM sources WHERE (meta->>'extract_skipped')::int > 0) RETURNING id`,
+  );
+  return r.length;
 }
 
 export { retryFailed };

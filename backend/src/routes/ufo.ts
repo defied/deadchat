@@ -53,6 +53,8 @@ router.post('/pipeline/:action', wrap(async (req, res) => {
     case 'scan':
       await store.startScan();
       return { scan: 'queued' };
+    case 'read-skipped':
+      return { requeued: await store.readSkipped() };
     case 'retry': {
       const stage = str(req.body?.stage) as Stage | undefined;
       if (stage && !(STAGES as readonly string[]).includes(stage)) {

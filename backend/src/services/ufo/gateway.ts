@@ -110,6 +110,8 @@ export interface ChatOpts {
   maxTokens?: number;
   temperature?: number;
   timeoutMs?: number;
+  /** Let the model think first (default: UFO_THINKING). */
+  thinking?: boolean;
 }
 
 /** One chat completion (OpenAI-compatible, so it works for Ollama and LM Studio models alike). */
@@ -121,7 +123,7 @@ export async function chat(o: ChatOpts): Promise<string> {
       ]
     : o.user;
   const messages = [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content }];
-  const resp = await post<{ choices?: Array<{ message?: { content?: string; reasoning_content?: string } }> }>(
+  const send = (extra: Record<string, unknown>) => post<{ choices?: Array<{ message?: { content?: string } }> }>(
     '/v1/chat/completions',
     {
       model: o.model,
@@ -129,9 +131,18 @@ export async function chat(o: ChatOpts): Promise<string> {
       stream: false,
       temperature: o.temperature ?? 0,
       max_tokens: o.maxTokens ?? 4096,
+      ...extra,
     },
     o.timeoutMs ?? 30 * 60_000,
   );
+  // Ollama's /v1 ignores `think`; reasoning_effort "none" is how it turns thinking off.
+  const resp = (o.thinking ?? ufoConfig.thinking)
+    ? await send({})
+    : await send({ reasoning_effort: 'none' }).catch((e) => {
+        // A server or model that doesn't know the option: ask without it.
+        if (e instanceof GatewayError && e.status === 400 && /reasoning|think/i.test(e.message)) return send({});
+        throw e;
+      });
   const text = resp.choices?.[0]?.message?.content ?? '';
   return stripThinking(text);
 }
