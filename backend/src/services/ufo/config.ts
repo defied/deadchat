@@ -43,6 +43,12 @@ export const ufoConfig = {
   ocrDpi: parseInt(env('UFO_OCR_DPI', '150')),
   /** Characters of transcript sent to the extraction model at once. */
   extractWindowChars: parseInt(env('UFO_EXTRACT_WINDOW_CHARS', '14000')),
+  /**
+   * Context window for the pipeline's models. Without one Ollama loads a model's full window (262k for
+   * qwen3.8), which doesn't fit a 24 GB GPU and spills most of the model to the CPU. Same as
+   * CHAT_NUM_CTX, so switching between chat and batch work doesn't reload the model.
+   */
+  numCtx: parseInt(env('UFO_NUM_CTX', process.env.CHAT_NUM_CTX || '32768')),
   /** Let models "think" before they answer. Slower by a lot, and extraction checks every quote anyway. */
   thinking: env('UFO_THINKING', 'false') === 'true',
   /** Send every page to the extraction model, not only those that look like sightings. */

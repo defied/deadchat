@@ -105,6 +105,7 @@ function incidentFor(raw: string): unknown[] {
 
 const calls: string[] = [];
 const efforts: unknown[] = [];
+const contexts: unknown[] = [];
 const extracts: string[] = []; // transcripts sent to the extraction model
 let failAt = 0; // reply with nonsense to this one
 const installed = new Set(['qwen3.8:27b']);
@@ -143,11 +144,17 @@ async function startFakes(): Promise<void> {
       calls.push(`embed:${req.headers['x-deadchat-priority'] ?? 'interactive'}`);
       return reply({ data: (b.input as string[]).map((t, index) => ({ index, embedding: bagVector(t) })) });
     }
-    efforts.push(b.reasoning_effort);
+    const native = req.url === '/api/chat'; // Ollama models; anything else must go to /v1
+    if (native && !/^qwen/.test(String(b.model))) {
+      res.statusCode = 404;
+      return reply({ error: `Model "${b.model}" is not installed on gpu-box`, code: 'model_missing' });
+    }
+    if (native) contexts.push((b.options as { num_ctx?: number }).num_ctx);
+    efforts.push(native ? (b.think === false ? 'none' : undefined) : b.reasoning_effort);
     const msgs = b.messages as Array<{ role: string; content: unknown }>;
     const user = msgs[msgs.length - 1].content;
     const text = typeof user === 'string' ? user : (user as Array<{ type: string; text?: string }>).find((p) => p.type === 'text')?.text ?? '';
-    const hasImage = typeof user !== 'string';
+    const hasImage = typeof user !== 'string' || Array.isArray((msgs[msgs.length - 1] as { images?: unknown }).images);
     let out = '';
     if (hasImage && text.startsWith('Transcribe')) {
       calls.push(`ocr:${b.model}`);
@@ -160,7 +167,7 @@ async function startFakes(): Promise<void> {
       extracts.push(text);
       out = extracts.length === failAt ? 'Sorry, I cannot do that.' : '```json\n' + JSON.stringify({ incidents: incidentFor(text) }) + '\n```';
     }
-    reply({ choices: [{ message: { content: out } }] });
+    reply(native ? { message: { content: out } } : { choices: [{ message: { content: out } }] });
   });
   tracker = http.createServer(async (req, res) => {
     const b = await body(req);
@@ -330,6 +337,12 @@ test('extraction: thinking is off, paperwork is skipped, finished parts survive 
   const { claim, enqueue } = require('./tasks') as typeof import('./tasks');
   const store = require('./store') as typeof import('./store');
   assert.ok(efforts.length && efforts.every((e: unknown) => e === "none"), 'every pipeline chat call turned thinking off');
+
+  assert.ok(contexts.length && contexts.every((c) => c === 32768), 'every Ollama call set a context window');
+  const { chat } = require('./gateway') as typeof import('./gateway');
+  const n = contexts.length;
+  await chat({ model: 'lmstudio-ocr', user: 'hello' });
+  assert.equal(contexts.length, n, 'an LM Studio model goes through /v1');
 
   // A long document: one sighting page in the middle of paperwork.
   const paper = 'Memorandum. Subject: distribution list. Copies to the following offices. Please acknowledge receipt and return the attached routing slip. ';

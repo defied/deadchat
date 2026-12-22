@@ -101,7 +101,7 @@ spec:
     metadata:
       annotations:
         # Env comes from the ConfigMap, read at start: change this to restart after a config change.
-        deadchat/config-rev: "2026-12-21-faster-extraction"
+        deadchat/config-rev: "2026-12-21-gpu-context"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
@@ -607,7 +607,7 @@ spec:
   template:
     metadata:
       annotations:
-        deadchat/config-rev: "2026-12-21-faster-extraction"
+        deadchat/config-rev: "2026-12-21-gpu-context"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
