@@ -128,6 +128,16 @@ async function mergedModelLists(
   return { status: 200, body: { ...ok[0], [listKey]: merged } };
 }
 
+/**
+ * Aborts when the client hangs up before we've answered. Without it the model keeps writing a reply
+ * nobody will read, and every later request waits behind it.
+ */
+function whileConnected(res: Response): AbortSignal {
+  const ac = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) ac.abort(); });
+  return ac.signal;
+}
+
 async function proxyJson(
   upstreamPath: string,
   method: 'GET' | 'POST' | 'DELETE',
@@ -137,6 +147,7 @@ async function proxyJson(
   try {
     const resp = await fetch(`${getOllamaUrl()}${upstreamPath}`, {
       method,
+      signal: whileConnected(res),
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
@@ -166,6 +177,7 @@ async function proxyStream(
   try {
     const upstream = await fetch(`${getOllamaUrl()}${upstreamPath}`, {
       method: 'POST',
+      signal: whileConnected(res),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -347,6 +359,7 @@ function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions' | '/
     try {
       const upstream = await fetch(`${route.baseUrl}${upstreamPath}`, {
         method: 'POST',
+        signal: whileConnected(res),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...req.body, model: route.model }),
       });

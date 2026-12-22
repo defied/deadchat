@@ -1,6 +1,7 @@
 // What each pipeline stage does. A stage takes one thing (a file, page or case), does its work,
 // writes the result and queues whatever comes next. Every stage can be re-run safely.
 
+import { fetchError, isTimeout } from '../../httpTimeouts';
 import fs from 'fs';
 import { q, one, vec, tx, ensureVectorIndexes } from './db';
 import { ufoConfig, dataPath } from './config';
@@ -385,8 +386,9 @@ export async function track(sourceId: number): Promise<void> {
       signal: AbortSignal.timeout(60 * 60_000),
     });
   } catch (e) {
-    // The tracker on the GPU box isn't running (or not installed yet): wait for it, don't fail.
-    throw new GatewayError(`tracker ${ufoConfig.trackerUrl} unreachable: ${(e as Error).message}`, 503, 'tracker_unreachable');
+    if (isTimeout(e)) throw new Error('tracking this video took more than an hour');
+    // The tracker isn't running: wait for it, don't fail.
+    throw new GatewayError(`tracker ${ufoConfig.trackerUrl} unreachable: ${fetchError(e)}`, 503, 'tracker_unreachable');
   }
   if (r.status >= 502) throw new GatewayError(`tracker HTTP ${r.status}`, 503, 'tracker_unreachable');
   if (!r.ok) throw new Error(`tracker HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);

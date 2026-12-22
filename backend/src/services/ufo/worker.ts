@@ -12,6 +12,9 @@ const CPU_STAGES = STAGES.filter((s) => !GPU_STAGES.has(s));
 const GPU = [...GPU_STAGES] as Stage[];
 let running = false;
 let lastGpuStage: Stage | null = null;
+let stageSince = 0;
+/** After this long on one GPU stage, look at the others too, so quick later stages aren't stuck behind thousands of slow ones. */
+const STAGE_TURN_MS = 30 * 60_000;
 let trackerWarnedAt = 0;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -99,7 +102,10 @@ async function loop(stages: Stage[], name: string): Promise<void> {
       }
       // Stay on the same stage (same model) while it has work: switching models on a 24 GB card
       // means unloading one and loading another, which costs more than the work itself.
-      const t = (name === 'gpu' && lastGpuStage ? await claim([lastGpuStage]) : null) ?? (await claim(stages));
+      // After STAGE_TURN_MS the next task is picked from every stage (later stages first).
+      const stay = name === 'gpu' && lastGpuStage && Date.now() - stageSince < STAGE_TURN_MS;
+      const t = (stay ? await claim([lastGpuStage!]) : null) ?? (await claim(stages));
+      if (name === 'gpu' && (!stay || t?.stage !== lastGpuStage)) stageSince = Date.now();
       if (name === 'gpu') lastGpuStage = t?.stage ?? null;
       if (!t) {
         await sleep(3000);

@@ -129,7 +129,7 @@ function PipelineBar() {
       )}
       {st.trackerDown && (
         <Alert kind="warn">
-          Video tracking is waiting: the tracker at {st.models.tracker} isn’t answering ({st.trackerDown.error.replace(/^tracker \S+ /, '')}). Install or start ufo-vision on the GPU box (deploy/gpu-box/ufo-vision); tracking resumes by itself within 15 minutes.
+          Video tracking is waiting: the tracker at {st.models.tracker} isn’t answering ({st.trackerDown.error.replace(/^tracker \S+ /, '')}). It runs in the cluster as the ufo-vision deployment; check that its pod is up. Tracking resumes by itself within 15 minutes.
         </Alert>
       )}
       <div className="field-hint ufo-models">

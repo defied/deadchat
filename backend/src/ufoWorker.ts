@@ -2,6 +2,7 @@
 // with the data folder mounted). It talks to Postgres and to the deadchat gateway over HTTP, and
 // never opens deadchat's SQLite database.
 
+import './httpTimeouts';
 import './config'; // loads .env
 import { ufoEnabled } from './services/ufo/config';
 import { startUfoWorker } from './services/ufo/worker';

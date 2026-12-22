@@ -3,6 +3,7 @@
 // gateway holds them while someone is chatting or a render is using the GPU.
 
 import { ufoConfig } from './config';
+import { fetchError, isTimeout } from '../../httpTimeouts';
 
 const BATCH = { 'X-DeadChat-Priority': 'batch' };
 
@@ -36,10 +37,18 @@ async function call<T>(method: 'GET' | 'POST', path: string, body: unknown, time
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
+    // Too slow is this task's problem: count the attempt, so one document can't block the queue.
+    if (isTimeout(e)) throw new Error(`gateway ${path} timed out after ${Math.round(timeoutMs / 60_000)} min`);
     // The gateway itself (deadchat-backend) is restarting or unreachable: retry later.
-    throw new GatewayError(`gateway ${path} unreachable: ${(e as Error).message}`, 503, 'gateway_unreachable');
+    throw new GatewayError(`gateway ${path} unreachable: ${fetchError(e)}`, 503, 'gateway_unreachable');
   }
-  const text = await r.text();
+  let text: string;
+  try {
+    text = await r.text();
+  } catch (e) {
+    if (isTimeout(e)) throw new Error(`gateway ${path} timed out after ${Math.round(timeoutMs / 60_000)} min`);
+    throw new GatewayError(`gateway ${path} dropped the connection: ${fetchError(e)}`, 503, 'gateway_unreachable');
+  }
   if (!r.ok) {
     let code: string | null = null;
     try {
@@ -121,7 +130,7 @@ export async function chat(o: ChatOpts): Promise<string> {
       temperature: o.temperature ?? 0,
       max_tokens: o.maxTokens ?? 4096,
     },
-    o.timeoutMs ?? 15 * 60_000,
+    o.timeoutMs ?? 30 * 60_000,
   );
   const text = resp.choices?.[0]?.message?.content ?? '';
   return stripThinking(text);

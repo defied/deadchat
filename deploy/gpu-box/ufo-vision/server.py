@@ -23,6 +23,7 @@ Run:  python -m uvicorn server:app --host 0.0.0.0 --port 8791
 
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import threading
@@ -31,7 +32,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
 
 ROOT = Path(os.environ.get("UFO_SHARE_ROOT", "Z:\\")).resolve()
@@ -123,7 +124,11 @@ def detect(prev_gray: np.ndarray, gray: np.ndarray, m_prev_to_cur: np.ndarray) -
     return merged[:30]
 
 
-def track_video(path: Path) -> dict:
+class Cancelled(Exception):
+    """The caller hung up; stop working on this video."""
+
+
+def track_video(path: Path, stop: threading.Event | None = None) -> dict:
     cap = cv2.VideoCapture(str(path))
     if not cap.isOpened():
         raise HTTPException(422, "OpenCV can't read this video")
@@ -139,6 +144,9 @@ def track_video(path: Path) -> dict:
     used = 0
     width = height = 0
     while True:
+        if stop is not None and stop.is_set():
+            cap.release()
+            raise Cancelled
         ok, frame = cap.read()
         if not ok:
             break
@@ -214,7 +222,7 @@ def track_video(path: Path) -> dict:
 
 
 @app.get("/health")
-def health() -> dict:
+async def health() -> dict:
     cuda = 0
     try:
         cuda = cv2.cuda.getCudaEnabledDeviceCount()
@@ -224,7 +232,20 @@ def health() -> dict:
 
 
 @app.post("/track")
-def track(req: TrackRequest) -> dict:
+async def track(req: TrackRequest, request: Request) -> dict:
     path = resolve(req.path)
-    with _lock:
-        return track_video(path)
+    stop = threading.Event()
+
+    def work() -> dict:
+        with _lock:
+            return track_video(path, stop)
+
+    job = asyncio.create_task(asyncio.to_thread(work))
+    # Stop when the caller hangs up, so an abandoned video doesn't hold up the next one.
+    while not (await asyncio.wait({job}, timeout=2))[0]:
+        if await request.is_disconnected():
+            stop.set()
+    try:
+        return job.result()
+    except Cancelled:
+        raise HTTPException(499, "caller disconnected") from None
