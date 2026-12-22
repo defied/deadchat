@@ -220,7 +220,7 @@ and page it came from. If the quote isn't in the transcript, the field is marked
 6. Check the sky at the case's time and place: Moon, planets and bright stars, plus which of them
    lie near a reported bearing.
 7. Describe videos and photos with `UFO_VISION_MODEL`, and track objects in videos with
-   [`deploy/gpu-box/ufo-vision`](deploy/gpu-box/ufo-vision/README.md) (camera motion removed).
+   [`ufo-vision`](deploy/gpu-box/ufo-vision/README.md), which runs in the cluster (camera motion removed).
 
 Every model call goes through deadchat's own gateway (`/v1/chat/completions`, `/v1/embeddings`),
 pinned to the GPU box with `X-DeadChat-Backend: gpu-box` (any API client can pin a backend this way;
@@ -245,7 +245,7 @@ Interactive requests never wait on batch work. Pause and resume from the tab, or
    minutes and pulls any that are missing; model work waits (it doesn't fail) until they're ready,
    and the tab shows what it's waiting for. To use a dedicated OCR model in LM Studio instead
    (dots.mocr, olmOCR-2, PaddleOCR-VL), load it there and set `UFO_OCR_MODEL` to its id.
-5. Optional, for video tracking: install `deploy/gpu-box/ufo-vision` on the GPU box.
+5. Video tracking runs in the cluster (`ufo-vision`, CPU only); nothing to install.
 6. Open **UFO files** and press **Scan for new files**.
 
 Admins see the tab automatically. For other users, assign it under Admin → Users.

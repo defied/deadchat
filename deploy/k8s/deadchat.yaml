@@ -81,7 +81,8 @@ data:
   UFO_EXTRACT_MODEL: "qwen3.8:27b"
   UFO_EMBED_MODEL: "qwen3-embedding:0.6b"
   UFO_VISION_MODEL: "qwen3-vl:8b"
-  UFO_TRACKER_URL: "http://192.168.0.106:8791"
+  # Object tracker for videos, in the cluster (CPU only; reads the same UFO volume).
+  UFO_TRACKER_URL: "http://ufo-vision:8791"
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -100,7 +101,7 @@ spec:
     metadata:
       annotations:
         # Env comes from the ConfigMap, read at start: change this to restart after a config change.
-        deadchat/config-rev: "2026-12-20-ufo-pin-gpu"
+        deadchat/config-rev: "2026-12-21-ufo-vision"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
@@ -599,7 +600,7 @@ spec:
   template:
     metadata:
       annotations:
-        deadchat/config-rev: "2026-12-20-ufo-pin-gpu"
+        deadchat/config-rev: "2026-12-21-ufo-vision"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
@@ -638,3 +639,70 @@ spec:
         - name: ufo-cache
           persistentVolumeClaim:
             claimName: ufo-cache
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ufo-vision
+  namespace: deadchat
+  labels:
+    app.kubernetes.io/name: ufo-vision
+    app.kubernetes.io/part-of: deadchat
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ufo-vision
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ufo-vision
+    spec:
+      containers:
+        - name: tracker
+          # Built from deploy/docker/ufo-vision.Dockerfile; the build bumps the vision- tag.
+          image: ghcr.io/defied/deadchat-backend:vision-1b83ef1cd09e
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8791
+          env:
+            - name: UFO_SHARE_ROOT
+              value: /ufo-data
+          volumeMounts:
+            - name: ufo-data
+              mountPath: /ufo-data
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8791
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+      volumes:
+        - name: ufo-data
+          persistentVolumeClaim:
+            claimName: ufo-media
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ufo-vision
+  namespace: deadchat
+  labels:
+    app.kubernetes.io/name: ufo-vision
+    app.kubernetes.io/part-of: deadchat
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8791
+      targetPort: 8791
+  selector:
+    app.kubernetes.io/name: ufo-vision
