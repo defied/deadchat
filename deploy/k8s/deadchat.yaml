@@ -544,6 +544,9 @@ spec:
           volumeMounts:
             - name: pgdata
               mountPath: /var/lib/postgresql/data
+            # Parallel vector-index builds take maintenance_work_mem (1 GB) from /dev/shm; pods get 64 MB by default.
+            - name: shm
+              mountPath: /dev/shm
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", "ufo", "-d", "ufo"]
@@ -565,6 +568,10 @@ spec:
         - name: pgdata
           persistentVolumeClaim:
             claimName: ufo-postgres
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 2Gi
 ---
 apiVersion: v1
 kind: Service
