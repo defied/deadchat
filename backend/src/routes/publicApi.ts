@@ -224,6 +224,17 @@ async function proxyStream(
         }
       }
     }
+    if (buffer.trim()) {
+      try {
+        // A reply that isn't streamed is one JSON object without a newline.
+        const parsed = JSON.parse(buffer);
+        model = parsed.model || model;
+        promptTokens = parsed.prompt_eval_count || promptTokens;
+        evalTokens = parsed.eval_count || evalTokens;
+      } catch {
+        // not JSON, ignore
+      }
+    }
     res.end();
   } catch (err) {
     if (!res.headersSent) {

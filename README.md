@@ -226,7 +226,8 @@ and page it came from. If the quote isn't in the transcript, the field is marked
 7. Describe videos and photos with `UFO_VISION_MODEL`, and track objects in videos with
    [`ufo-vision`](deploy/gpu-box/ufo-vision/README.md), which runs in the cluster (camera motion removed).
 
-Every model call goes through deadchat's own gateway (`/v1/chat/completions`, `/v1/embeddings`),
+Every model call goes through deadchat's own gateway (`/api/chat` for Ollama models with a
+`UFO_NUM_CTX` window, default `CHAT_NUM_CTX`, so they stay on the GPU; `/v1` for LM Studio and embeddings),
 pinned to the GPU box with `X-DeadChat-Backend: gpu-box` (any API client can pin a backend this way;
 a pinned request never fails over or swaps in another model). Calls are marked
 `X-DeadChat-Priority: batch`, which makes them wait while anyone is chatting (and for 20 s after,

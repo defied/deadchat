@@ -114,37 +114,62 @@ export interface ChatOpts {
   thinking?: boolean;
 }
 
-/** One chat completion (OpenAI-compatible, so it works for Ollama and LM Studio models alike). */
+/** Models served by LM Studio rather than Ollama: only reachable through /v1. */
+const v1Only = new Set<string>();
+
+/** If a server or model doesn't know the option that turns thinking off, ask again without it. */
+async function withoutThinking<T>(thinking: boolean, off: Record<string, unknown>, send: (extra: Record<string, unknown>) => Promise<T>): Promise<T> {
+  if (thinking) return send({});
+  try {
+    return await send(off);
+  } catch (e) {
+    if (e instanceof GatewayError && e.status === 400 && /reasoning|think/i.test(e.message)) return send({});
+    throw e;
+  }
+}
+
+/**
+ * One chat reply. Ollama models go through its own /api/chat, the only endpoint that accepts a context
+ * size (/v1 has no such option). LM Studio models go through /v1; deadchat sets their window on load.
+ */
 export async function chat(o: ChatOpts): Promise<string> {
+  const thinking = o.thinking ?? ufoConfig.thinking;
+  const timeoutMs = o.timeoutMs ?? 30 * 60_000;
+  const system = o.system ? [{ role: 'system', content: o.system }] : [];
+  if (!v1Only.has(o.model)) {
+    try {
+      const resp = await withoutThinking(thinking, { think: false }, (extra) =>
+        post<{ message?: { content?: string } }>('/api/chat', {
+          model: o.model,
+          messages: [...system, { role: 'user', content: o.user, ...(o.images?.length ? { images: o.images } : {}) }],
+          stream: false,
+          options: { num_ctx: ufoConfig.numCtx, temperature: o.temperature ?? 0, num_predict: o.maxTokens ?? 4096 },
+          ...extra,
+        }, timeoutMs));
+      return stripThinking(resp.message?.content ?? '');
+    } catch (e) {
+      if (!(e instanceof GatewayError) || e.code !== 'model_missing') throw e;
+      const served = await call<{ data?: Array<{ id: string }> }>('GET', '/v1/models', undefined, 30_000, true).catch(() => ({ data: [] }));
+      if (!served.data?.some((m) => m.id === o.model)) throw e;
+      v1Only.add(o.model);
+    }
+  }
   const content = o.images?.length
     ? [
         { type: 'text', text: o.user },
         ...o.images.map((b64) => ({ type: 'image_url', image_url: { url: `data:image/${b64.startsWith('iVBOR') ? 'png' : 'jpeg'};base64,${b64}` } })),
       ]
     : o.user;
-  const messages = [...(o.system ? [{ role: 'system', content: o.system }] : []), { role: 'user', content }];
-  const send = (extra: Record<string, unknown>) => post<{ choices?: Array<{ message?: { content?: string } }> }>(
-    '/v1/chat/completions',
-    {
+  const resp = await withoutThinking(thinking, { reasoning_effort: 'none' }, (extra) =>
+    post<{ choices?: Array<{ message?: { content?: string } }> }>('/v1/chat/completions', {
       model: o.model,
-      messages,
+      messages: [...system, { role: 'user', content }],
       stream: false,
       temperature: o.temperature ?? 0,
       max_tokens: o.maxTokens ?? 4096,
       ...extra,
-    },
-    o.timeoutMs ?? 30 * 60_000,
-  );
-  // Ollama's /v1 ignores `think`; reasoning_effort "none" is how it turns thinking off.
-  const resp = (o.thinking ?? ufoConfig.thinking)
-    ? await send({})
-    : await send({ reasoning_effort: 'none' }).catch((e) => {
-        // A server or model that doesn't know the option: ask without it.
-        if (e instanceof GatewayError && e.status === 400 && /reasoning|think/i.test(e.message)) return send({});
-        throw e;
-      });
-  const text = resp.choices?.[0]?.message?.content ?? '';
-  return stripThinking(text);
+    }, timeoutMs));
+  return stripThinking(resp.choices?.[0]?.message?.content ?? '');
 }
 
 /** Thinking models sometimes leave their reasoning in the reply. */
