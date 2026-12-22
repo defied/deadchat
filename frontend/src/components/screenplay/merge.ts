@@ -67,7 +67,8 @@ function mergeList(base: Array<{ id: string }>, mine: Array<{ id: string }>, the
   // Start from their order, without what I removed (unless they changed it since).
   const out: Array<{ id: string }> = [];
   for (const x of theirs) {
-    if (m.has(x.id)) out.push(b.has(x.id) ? (merge(b.get(x.id), m.get(x.id), x) as { id: string }) : x);
+    // Both added it (two people starting on the same scene's breakdown): merge from nothing.
+    if (m.has(x.id)) out.push(merge(b.get(x.id) ?? { id: x.id }, m.get(x.id), x) as { id: string });
     else if (!b.has(x.id)) out.push(x); // they added it
     else if (!same(b.get(x.id), x)) out.push(x); // I removed it, they changed it: keep theirs
   }
@@ -104,7 +105,8 @@ export function merge<T>(base: T, mine: T, theirs: T): T {
   if (same(mine, base)) return theirs;
   if (same(theirs, base) || same(mine, theirs)) return mine;
   if (typeof base === 'string' && typeof mine === 'string' && typeof theirs === 'string') return mergeText(base, mine, theirs) as T;
-  if (idList(base) && idList(mine) && idList(theirs)) return mergeList(base, mine, theirs) as T;
+  const list = base === undefined ? [] : base;
+  if (idList(list) && idList(mine) && idList(theirs)) return mergeList(list, mine, theirs) as T;
   if (isObj(mine) && isObj(theirs)) {
     const b: Record<string, Json> = isObj(base) ? base : {};
     const out: Record<string, Json> = {};

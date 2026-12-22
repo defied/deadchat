@@ -350,7 +350,7 @@ test('GPU gate: a loaded model goes straight away; an unloaded one waits for the
 test('film agents: every agent is listed with editable instructions and a fixed output format; a screenplay’s own instructions are used', async () => {
   const agents = require('./agents') as typeof import('./agents');
   const list = agents.listAgents();
-  assert.deepEqual(list.map((a) => a.id).sort(), ['casting', 'checker', 'describer', 'reviewer', 'sound', 'spotter']);
+  assert.deepEqual(list.map((a) => a.id).sort(), ['breakdown', 'casting', 'checker', 'describer', 'reviewer', 'sound', 'spotter']);
   for (const a of list) {
     assert.ok(a.instructions.length > 40, a.id);
     assert.match(a.format, /^(Return|Propose ONE look)/, `${a.id} keeps its output format`);

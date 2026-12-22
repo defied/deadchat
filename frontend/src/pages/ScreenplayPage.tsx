@@ -1,5 +1,5 @@
 // One screenplay: Script (with the shot panel), Characters, Props,
-// References, Sound, Pitch and Film agents tabs, sharing one autosaved document.
+// References, Breakdown, Schedule, Sound, Pitch and Film agents tabs, sharing one autosaved document.
 
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -20,6 +20,10 @@ import {
   Loader2,
   Package,
   Bot,
+  CalendarDays,
+  ListChecks,
+  Lock,
+  LockOpen,
   Presentation,
   Redo2,
   Settings,
@@ -36,6 +40,9 @@ import { CharactersTab } from '../components/screenplay/CharactersTab';
 import { PropsTab } from '../components/screenplay/PropsTab';
 import { FilmAgentsTab } from '../components/screenplay/FilmAgentsTab';
 import { ReferencesTab } from '../components/screenplay/ReferencesTab';
+import { BreakdownTab } from '../components/screenplay/BreakdownTab';
+import { ScheduleTab } from '../components/screenplay/ScheduleTab';
+import { planImport } from '../components/screenplay/importMatch';
 import { PitchTab } from '../components/screenplay/PitchTab';
 import { SoundTab } from '../components/screenplay/SoundTab';
 import { ScreenplayActionsContext } from '../components/screenplay/actions';
@@ -45,7 +52,7 @@ import { ReadOnlyContext } from '../components/screenplay/access';
 import { CollabProvider, CommentsButton, PresenceAvatars } from '../components/screenplay/collab';
 import { ReviewButton, ReviewProvider } from '../components/screenplay/ScriptReview';
 import { useAuth } from '../hooks/useAuth';
-import { ELEMENTS, download, pageStarts, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
+import { ELEMENTS, download, lockScenes, pageStarts, scenesLocked, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
 
 const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
@@ -87,6 +94,9 @@ export function ScreenplayPage() {
 
   if (s.query.isLoading || !doc) return s.query.error ? <div className="page"><Alert>{errorMessage(s.query.error)}</Alert></div> : <Loading />;
 
+  const locked = scenesLocked(doc.elements);
+  const newNumbers = locked ? doc.elements.filter((e) => e.type === 'scene' && e.text.trim() && !e.no).length : 0;
+
   const exportAs = (kind: 'fountain' | 'fdx' | 'pdf') => {
     setMenu(false);
     const name = (s.title || 'screenplay').replace(/[^\w\- ]+/g, '').trim() || 'screenplay';
@@ -108,10 +118,15 @@ export function ScreenplayPage() {
     try {
       const text = await f.text();
       const parsed = /\.fdx$/i.test(f.name) ? parseFdx(text) : parseFountain(text);
-      if (!window.confirm(`Replace this script with ${f.name}? Shots pinned to lines that no longer exist are removed. You can undo this.`)) return;
+      const p = planImport(doc.elements, doc.shots, parsed.elements);
+      const n = (k: number, what: string) => (k ? `${k} ${what}` : '');
+      const scenes = [n(p.same, 'unchanged'), n(p.changed, 'changed'), n(p.added, 'new'), n(p.removed, 'removed')].filter(Boolean).join(', ');
+      const lost = p.lostShots ? ` ${p.lostShots} shot${p.lostShots === 1 ? '' : 's'} in removed scenes will go too.` : '';
+      if (!window.confirm(`Replace this script with ${f.name}? Scenes: ${scenes || 'none'}. Shots, breakdown and schedule stay with the scenes they belong to.${lost} You can undo this.`)) return;
       s.update((d) => {
-        const ids = new Set(parsed.elements.map((e) => e.id));
-        return { ...d, elements: parsed.elements, shots: d.shots.filter((x) => ids.has(x.anchorId)), titlePage: { ...d.titlePage, ...parsed.titlePage } };
+        const now = planImport(d.elements, d.shots, parsed.elements);
+        const title = Object.fromEntries(Object.entries(parsed.titlePage).filter(([, v]) => v));
+        return { ...d, elements: now.elements, shots: now.shots, titlePage: { ...d.titlePage, ...title } };
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -213,6 +228,8 @@ export function ScreenplayPage() {
           { to: `/screenplays/${id}/characters`, label: 'Characters', icon: <Users size={14} /> },
           { to: `/screenplays/${id}/props`, label: 'Props', icon: <Package size={14} /> },
           { to: `/screenplays/${id}/references`, label: 'References', icon: <ImageIcon size={14} /> },
+          { to: `/screenplays/${id}/breakdown`, label: 'Breakdown', icon: <ListChecks size={14} /> },
+          { to: `/screenplays/${id}/schedule`, label: 'Schedule', icon: <CalendarDays size={14} /> },
           { to: `/screenplays/${id}/sound`, label: 'Sound', icon: <AudioLines size={14} /> },
           { to: `/screenplays/${id}/pitch`, label: 'Pitch', icon: <Presentation size={14} /> },
           { to: `/screenplays/${id}/agents`, label: 'Film agents', icon: <Bot size={14} /> },
@@ -263,6 +280,23 @@ export function ScreenplayPage() {
             <button className="icon-btn" onMouseDown={(e) => e.preventDefault()} onClick={s.redo} disabled={!s.canRedo} title={`Redo (${mod}+Shift+Z)`}>
               <Redo2 size={15} />
             </button>
+            <button
+              className="btn btn-sm"
+              disabled={s.readOnly || !doc.elements.some((e) => e.type === 'scene' && e.text.trim())}
+              aria-pressed={locked}
+              title={locked ? 'Scene numbers are locked. New scenes are numbered around them (12A). Click to go back to counting from 1.' : 'Keep each scene’s number from now on, even when scenes are added or cut'}
+              onClick={() => {
+                if (locked && !window.confirm('Unlock scene numbers? Scenes are counted from 1 again, so numbers on anything already printed may not match.')) return;
+                s.update((d) => ({ ...d, elements: lockScenes(d.elements, !locked) }));
+              }}
+            >
+              {locked ? <Lock size={14} /> : <LockOpen size={14} />} {locked ? 'Numbers locked' : 'Lock scene numbers'}
+            </button>
+            {newNumbers > 0 && !s.readOnly && (
+              <button className="btn btn-sm" title="Scenes added since the lock get their number for good" onClick={() => s.update((d) => ({ ...d, elements: lockScenes(d.elements, true) }))}>
+                Lock {newNumbers} new
+              </button>
+            )}
             <button className="icon-btn" onClick={() => setHelpOpen(true)} title="Keyboard">
               <Keyboard size={15} />
             </button>
@@ -288,6 +322,8 @@ export function ScreenplayPage() {
       {tab === 'agents' && <FilmAgentsTab doc={doc} update={s.update} />}
       {tab === 'props' && <PropsTab screenplayId={id} doc={doc} detail={s.detail} update={s.update} flush={s.flush} setDetail={s.setDetail} />}
       {tab === 'characters' && <CharactersTab screenplayId={id} doc={doc} detail={s.detail} update={s.update} flush={s.flush} setDetail={s.setDetail} />}
+      {tab === 'breakdown' && <BreakdownTab screenplayId={id} title={s.title} doc={doc} update={s.update} undo={s.undo} canUndo={s.canUndo} flush={s.flush} onSchedule={() => navigate(`/screenplays/${id}/schedule`)} />}
+      {tab === 'schedule' && <ScheduleTab title={s.title} doc={doc} detail={s.detail} update={s.update} undo={s.undo} canUndo={s.canUndo} />}
       {tab === 'sound' && <SoundTab key={params.get('scope') ?? ''} screenplayId={id} doc={doc} detail={s.detail} flush={s.flush} setDetail={s.setDetail} initialScope={params.get('scope')} />}
       {tab === 'pitch' && (
         <PitchTab

@@ -143,6 +143,16 @@ Meta tokens are renewed automatically about once a week (they expire after 60 da
   - **Hover:** hovering a shot highlights its script block, and hovering a script line highlights its shot.
   - **Lock:** the padlock on a shot keeps its frame and music exactly as they are. Nothing re-renders, not even when its script changes, on Render now, or on Re-roll, until you unlock it.
   - **Extras:** when the action mentions unnamed people (a crowd, waiters, passers-by), the prompt describes them as unrelated strangers with their own faces and clothes, so they don't copy a named character's look or outfit.
+- **Scene numbers and new drafts:** **Lock scene numbers** (Script toolbar) keeps every scene's number for good; scenes added later are numbered around them (12A, A1). Locked numbers are exported to and read from Fountain and Final Draft. **Import over this script** matches the new draft to the old one scene by scene and line by line, so shots, comments, the breakdown and the schedule stay with their scenes.
+- **Breakdown tab:** what each scene needs on the shoot day.
+  - Set, day or night, length in eighths of a page, cast and props come from the script itself and change as you write. A character who is only heard (V.O.) isn't counted as on set.
+  - Highlight words to tag extras, stunts, vehicles, wardrobe, effects and so on. **Suggest what's needed** has the local model read the script and suggest tags and a one-line summary per scene; you accept or dismiss each. It skips scenes that haven't changed, and never repeats a suggestion you answered.
+  - **Everything needed** lists each item with its scenes; rename it everywhere, or merge two. Prints breakdown sheets.
+- **Schedule tab:** a stripboard of shoot days.
+  - **Build schedule** groups scenes by location, day work before night work, and fills days up to your page and hour limits. Drag strips to change it, or use the day menu on each strip. New scenes wait under **Not placed**.
+  - Shooting times are estimates (12 minutes per eighth of a page, or the scene's shots if they add up to more: 15 minutes a scene, 20 a shot, 10 more for a camera move). Set your own per scene in Breakdown.
+  - Warns about days over your limits, cast who aren't available, and a daylight start straight after a night finish.
+  - **Cast days** is the Day Out of Days: start, work, hold and finish for each cast member. Prints the schedule and the cast days.
 - **Sound tab:** describe what you want ("a storm hitting an old lighthouse, a distant foghorn, something mournful on cello"), or point it at a shot, a scene or the whole script.
   - The local model splits the request into separate sounds (ambience, effects, foley, music) with search terms.
   - The gatherer searches free libraries only: the Internet Archive, and Freesound, Wikimedia Commons, Jamendo and ccMixter through Openverse. No API keys needed.

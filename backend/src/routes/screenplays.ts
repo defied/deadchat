@@ -4,7 +4,7 @@
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/auth';
-import { ELEMENT_TYPES, emptyDoc, type Character, type Pitch, type Reel, type ReelItem, type Screenplay, type ScreenplayDoc, type ScreenplayMedia, type ShotSwap } from '../services/screenplay/types';
+import { ELEMENT_TYPES, TAG_CATEGORIES, emptyDoc, type Character, type Pitch, type Production, type Reel, type ReelItem, type SceneTag, type Screenplay, type ScreenplayDoc, type ScreenplayMedia, type ShotSwap } from '../services/screenplay/types';
 import fs from 'fs';
 import os from 'os';
 import multer from 'multer';
@@ -13,6 +13,7 @@ import { createHunt, getHunt, keepCandidate, listHunts } from '../services/scree
 import { addComment, deleteComment, editComment, getComment, listComments, resolveComment } from '../services/screenplay/comments';
 import { notifyScreenplay } from '../ws/screenplayRooms';
 import { markApplied, reviewState, setAccepted, startReview } from '../services/screenplay/review';
+import { answerSuggestions, breakdownState, startBreakdown } from '../services/screenplay/breakdown';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { cleanSetup } from '../services/screenplay/cinema';
@@ -154,12 +155,49 @@ function cleanSwap(raw: unknown): ShotSwap | undefined {
   return { ...(w.on === true ? { on: true } : {}), ...(Object.keys(people).length ? { people } : {}), ...(Object.keys(objects).length ? { objects } : {}) };
 }
 
+const date = (v: unknown): string | undefined => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) ? v : undefined);
+
+/** Rows with a usable, unique id. */
+function rows<T extends { id: string }>(v: unknown, max: number, make: (x: Record<string, unknown>) => T | null): T[] {
+  const seen = new Set<string>();
+  return (Array.isArray(v) ? v : [])
+    .slice(0, max)
+    .map((x) => (x && typeof x === 'object' ? make(x as Record<string, unknown>) : null))
+    .filter((x): x is T => !!x && !!x.id && !seen.has(x.id) && !!seen.add(x.id));
+}
+
+function cleanProduction(raw: unknown): Production | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Record<string, unknown>;
+  const int = (v: unknown, min: number, max: number) => {
+    const n = num(v, min, max);
+    return n === undefined ? undefined : Math.round(n);
+  };
+  const out: Production = {
+    scenes: rows(p.scenes, 5000, (s) => ({ id: id(s.id), synopsis: str(s.synopsis, 600), eighths: int(s.eighths, 1, 800), minutes: int(s.minutes, 1, 6000) })),
+    tags: rows(p.tags, 20000, (t): SceneTag | null => {
+      const cat = oneOf(t.cat, TAG_CATEGORIES);
+      const name = str(t.name, 120)?.trim();
+      return id(t.scene) && cat && name ? { id: id(t.id), scene: id(t.scene), cat, name, ...(t.off === true ? { off: true } : {}) } : null;
+    }),
+    days: rows(p.days, 400, (d) => ({ id: id(d.id), date: date(d.date), note: str(d.note, 600) })),
+    strips: rows(p.strips, 5000, (s) => (id(s.day) ? { id: id(s.id), day: id(s.day) } : null)),
+    // Dates can be blank while someone is filling them in.
+    away: rows(p.away, 500, (a) => (str(a.who, 120)?.trim() ? { id: id(a.id), who: str(a.who, 120)!, from: date(a.from) ?? '', to: date(a.to) ?? '' } : null)),
+    start: date(p.start),
+    daysOff: Array.isArray(p.daysOff) ? [...new Set(p.daysOff)].filter((x): x is number => Number.isInteger(x) && (x as number) >= 0 && (x as number) <= 6) : undefined,
+    maxEighths: int(p.maxEighths, 1, 400),
+    maxHours: num(p.maxHours, 1, 24),
+  };
+  return Object.values(out).some((v) => (Array.isArray(v) ? v.length : v !== undefined)) || out.daysOff ? out : undefined;
+}
+
 export function cleanDoc(raw: unknown): ScreenplayDoc {
   const d = (raw ?? {}) as Partial<ScreenplayDoc>;
   const base = emptyDoc();
   const elements = (Array.isArray(d.elements) ? d.elements : [])
     .slice(0, 20000)
-    .map((e) => ({ id: id(e?.id), type: oneOf(e?.type, ELEMENT_TYPES) ?? 'action', text: str(e?.text, 20000) ?? '' }))
+    .map((e) => ({ id: id(e?.id), type: oneOf(e?.type, ELEMENT_TYPES) ?? 'action', text: str(e?.text, 20000) ?? '', ...(e?.type === 'scene' && typeof e.no === 'string' && /^[A-Z\d]{1,12}$/.test(e.no) ? { no: e.no } : {}) }))
     .filter((e) => e.id);
   const shots = (Array.isArray(d.shots) ? d.shots : []).slice(0, 5000).map((s) => {
     const swap = cleanSwap(s?.swap);
@@ -200,6 +238,7 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
   const s = d.settings ?? {};
   const t = d.titlePage ?? {};
   const pitch = cleanPitch(d.pitch);
+  const production = cleanProduction(d.production);
   const props = (Array.isArray(d.props) ? d.props : []).slice(0, 500).map((p) => ({
     id: id(p?.id),
     name: str(p?.name, 120) ?? '',
@@ -214,6 +253,7 @@ export function cleanDoc(raw: unknown): ScreenplayDoc {
   );
   return {
     ...(pitch ? { pitch } : {}),
+    ...(production ? { production } : {}),
     elements: elements.length ? elements : base.elements,
     shots,
     characters,
@@ -417,6 +457,26 @@ router.patch('/:id/review/notes/:nid', owned, (req, res) =>
     if (typeof req.body?.accepted !== 'boolean') throw new Error('accepted is required');
     setAccepted(sp(res).id, Number(req.params.nid), req.user!.id, req.body.accepted);
     return reviewState(sp(res).id);
+  }),
+);
+
+// Script breakdown: what each scene needs on the day. The model suggests;
+// editors and the owner accept (the page adds the tag) or dismiss.
+router.get('/:id/breakdown', owned, (_req, res) => wrap(res, () => breakdownState(sp(res))));
+
+router.post('/:id/breakdown', owned, (req, res) =>
+  wrap(res, () => {
+    startBreakdown(sp(res), req.body?.all === true);
+    return breakdownState(sp(res));
+  }),
+);
+
+router.patch('/:id/breakdown/suggestions', owned, (req, res) =>
+  wrap(res, () => {
+    const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).filter((x: unknown): x is number => Number.isSafeInteger(x)).slice(0, 20000);
+    if (!ids.length || typeof req.body?.accepted !== 'boolean') throw new Error('ids and accepted are required');
+    answerSuggestions(sp(res).id, ids, req.body.accepted);
+    return breakdownState(sp(res));
   }),
 );
 

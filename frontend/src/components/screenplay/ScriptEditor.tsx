@@ -78,7 +78,7 @@ const Row = memo(function Row({
   index: number;
   page: number;
   newPage: boolean;
-  sceneNo?: number;
+  sceneNo?: string;
   hasShot: boolean;
   /** Part of the shot being hovered or open. */
   lit: boolean;
@@ -379,8 +379,9 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
     const cur = sel;
     const el = cur ? elsRef.current[cur.index] : null;
     if (!cur || !el || !collab) return;
-    let scene = 0;
-    for (let i = 0; i <= cur.index; i++) if (elsRef.current[i].type === 'scene') scene++;
+    const nos = sceneNumbers(elsRef.current);
+    let scene: string | undefined;
+    for (let i = 0; i <= cur.index; i++) scene = nos.get(elsRef.current[i].id) ?? scene;
     const label = `${scene ? `Scene ${scene} · ` : ''}${LABEL[el.type]}`;
     collab.startComment({ field: `el:${el.id}`, label, quote: el.text.slice(cur.start, cur.end), start: cur.start, end: cur.end });
     setSel(null);
@@ -566,6 +567,12 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
         // An empty cue, parenthetical or dialogue line drops back to Action.
         if (!el.text.trim() && el.type !== 'action' && el.type !== 'scene') {
           setType(index, 'action');
+          return;
+        }
+        // Enter before a scene heading makes room above it: the heading keeps its number, shots and schedule.
+        if (el.type === 'scene' && !before.trim() && after.trim()) {
+          update((d) => ({ ...d, elements: [...d.elements.slice(0, index), { id: newId(), type: 'action', text: '' }, ...d.elements.slice(index)] }));
+          pendingFocus.current = { id: el.id, pos: 0 };
           return;
         }
         const atEnd = !after.trim();
