@@ -1,6 +1,11 @@
 # ufo-vision
 
-Object tracking for deadchat's UFO files pipeline, on the GPU box. The pipeline worker sends it the
+Object tracking for deadchat's UFO files pipeline.
+
+**It runs in the cluster** (Deployment and Service `ufo-vision` in `deploy/k8s/deadchat.yaml`,
+image built from `deploy/docker/ufo-vision.Dockerfile`), reading the same read-only UFO volume as
+the worker. Nothing to install. The Windows steps below are only for running it on the GPU box
+instead (then set `UFO_TRACKER_URL` to `http://192.168.0.106:8791`). The pipeline worker sends it the
 path of a video on the UFO data share; it returns each moving or standing-out object's path, with
 camera motion removed, so paths from panning or gimbal-locked cameras can be compared.
 
@@ -8,7 +13,7 @@ Classical computer vision (OpenCV): optical-flow camera-motion estimation, motio
 detection, nearest-neighbour tracking. No model weights and almost no GPU time, so it doesn't
 compete with Ollama, LM Studio or ComfyUI.
 
-## Install (Windows, GPU box)
+## Optional: run it on the Windows GPU box instead
 
 1. Share the UFO data folder from the Ubuntu node (192.168.0.8) over SMB, read-only, e.g. as
    `\\192.168.0.8\ufo-files` (Samba: a `[ufo-files]` share with `read only = yes` pointing at the

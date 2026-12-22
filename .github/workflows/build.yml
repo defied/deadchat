@@ -81,10 +81,28 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
 
+      # The UFO tracker. Same package as the backend (vision-<sha> tags) so the cluster can pull
+      # it without credentials, like the backend.
+      - name: Build and push UFO tracker
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/docker/ufo-vision.Dockerfile
+          push: true
+          tags: |
+            ${{ env.BACKEND_IMAGE }}:vision-${{ steps.tag.outputs.sha }}
+          pull: true
+          no-cache: ${{ inputs.refresh == true }}
+          cache-from: type=gha,scope=ufo-vision
+          cache-to: type=gha,scope=ufo-vision,mode=max
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
       - name: Update k8s manifest with new image tags
         run: |
           SHA=${{ steps.tag.outputs.sha }}
-          sed -i -E "s|image: ${BACKEND_IMAGE}:.*|image: ${BACKEND_IMAGE}:${SHA}|" deploy/k8s/deadchat.yaml
+          sed -i -E "s|image: ${BACKEND_IMAGE}:vision-[0-9a-f]+\$|image: ${BACKEND_IMAGE}:vision-${SHA}|" deploy/k8s/deadchat.yaml
+          sed -i -E "s|image: ${BACKEND_IMAGE}:[0-9a-f]+\$|image: ${BACKEND_IMAGE}:${SHA}|" deploy/k8s/deadchat.yaml
           sed -i -E "s|image: ${FRONTEND_IMAGE}:.*|image: ${FRONTEND_IMAGE}:${SHA}|" deploy/k8s/deadchat.yaml
 
       - name: Commit manifest updates
