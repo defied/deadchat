@@ -16,6 +16,8 @@ export interface ScriptElement {
   id: string;
   type: ElementType;
   text: string;
+  /** Locked scene number (scene headings only). */
+  no?: string;
 }
 
 /**
@@ -97,6 +99,63 @@ export interface Prop {
   primaryRefId?: number;
 }
 
+/** What a scene needs, by department (standard breakdown categories). */
+export const TAG_CATEGORIES = ['cast', 'extras', 'stunts', 'props', 'vehicles', 'animals', 'wardrobe', 'makeup', 'dressing', 'effects', 'vfx', 'sound', 'equipment', 'notes'] as const;
+export type TagCategory = (typeof TAG_CATEGORIES)[number];
+
+/** Something a scene needs. Cast and props found in the script need no tag; `off` takes one of those out of the scene. */
+export interface SceneTag {
+  id: string;
+  /** The scene heading's element id. */
+  scene: string;
+  cat: TagCategory;
+  name: string;
+  off?: boolean;
+}
+
+/** What's written about a scene for the shoot; `id` is the scene heading's element id. */
+export interface SceneInfo {
+  id: string;
+  synopsis?: string;
+  /** Length in eighths of a page, when set by hand. */
+  eighths?: number;
+  /** Shooting time in minutes, when set by hand. */
+  minutes?: number;
+}
+
+export interface ShootDay {
+  id: string;
+  /** YYYY-MM-DD, when pinned; other days follow on from the one before. */
+  date?: string;
+  note?: string;
+}
+
+/** Someone who can't work on some dates. */
+export interface Away {
+  id: string;
+  /** Cast name, in capitals. */
+  who: string;
+  from: string;
+  to: string;
+}
+
+/** Breakdown and shooting schedule. */
+export interface Production {
+  scenes?: SceneInfo[];
+  tags?: SceneTag[];
+  days?: ShootDay[];
+  /** Scenes on the schedule, in shooting order; `id` is the scene heading's element id. */
+  strips?: Array<{ id: string; day: string }>;
+  away?: Away[];
+  /** First shoot day, YYYY-MM-DD. */
+  start?: string;
+  /** Weekdays off (0 = Sunday). */
+  daysOff?: number[];
+  /** Most eighths of a page, and hours, in a day. */
+  maxEighths?: number;
+  maxHours?: number;
+}
+
 export interface ScreenplayDoc {
   elements: ScriptElement[];
   shots: Shot[];
@@ -108,6 +167,7 @@ export interface ScreenplayDoc {
   titlePage?: TitlePage;
   /** Rip reel, director's vision and treatment: all written by the user. */
   pitch?: Pitch;
+  production?: Production;
 }
 
 export interface Screenplay {
@@ -764,5 +824,39 @@ export async function acceptReviewNote(id: number, noteId: number, accepted: boo
 /** The note's change was applied to the script: the note is done. */
 export async function markReviewNoteApplied(id: number, noteId: number): Promise<ReviewState> {
   const { data } = await client.post<ReviewState>(`/api/screenplays/${id}/review/notes/${noteId}/applied`);
+  return data;
+}
+
+// ── breakdown ────────────────────────────────────────────────────────────────
+
+export interface TagSuggestion {
+  id: number;
+  sceneId: string;
+  cat: TagCategory;
+  name: string;
+  /** The script words it was found in. */
+  quote: string;
+}
+
+export interface BreakdownState {
+  run: { id: number; status: 'queued' | 'running' | 'done' | 'failed'; progress: string; error: string | null } | null;
+  /** Scenes the model has read: its one-line summary, and whether the scene changed since. */
+  scenes: Array<{ sceneId: string; summary: string; stale: boolean }>;
+  suggestions: TagSuggestion[];
+}
+
+export async function getBreakdown(id: number): Promise<BreakdownState> {
+  const { data } = await client.get<BreakdownState>(`/api/screenplays/${id}/breakdown`);
+  return data;
+}
+
+/** Read new and changed scenes; `all` reads every scene again. */
+export async function startBreakdown(id: number, all = false): Promise<BreakdownState> {
+  const { data } = await client.post<BreakdownState>(`/api/screenplays/${id}/breakdown`, { all });
+  return data;
+}
+
+export async function answerSuggestions(id: number, ids: number[], accepted: boolean): Promise<BreakdownState> {
+  const { data } = await client.patch<BreakdownState>(`/api/screenplays/${id}/breakdown/suggestions`, { ids, accepted });
   return data;
 }

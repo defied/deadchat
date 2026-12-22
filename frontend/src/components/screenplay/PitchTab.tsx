@@ -370,7 +370,7 @@ function ReelEditor({
             {shotsWithFrames.map(({ shot, n, frame }) => {
               const used = reel.items.some((it) => it.source.kind === 'frame' && it.source.shotId === shot.id);
               const anchor = doc.elements.find((e) => e.id === shot.anchorId);
-              let scene: number | undefined;
+              let scene: string | undefined;
               for (let i = doc.elements.indexOf(anchor!); i >= 0; i--) if (doc.elements[i]?.type === 'scene') { scene = scenes.get(doc.elements[i].id); break; }
               return (
                 <button

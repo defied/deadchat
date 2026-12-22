@@ -15,7 +15,7 @@ import type { ReviewNote, ReviewState, ScreenplayDoc } from '../../api/screenpla
 import wsManager from '../../api/ws';
 import { Modal, errorMessage } from '../ui';
 import { reveal } from './collab';
-import { LABEL } from './format';
+import { LABEL, sceneNumbers } from './format';
 import { Highlighter, locate } from './highlights';
 import { applyReplacement, diffWords } from './textDiff';
 
@@ -50,9 +50,10 @@ const scriptBox = (el: Element | null): TextBox | null =>
 
 /** "Scene 3 · Action", for people. */
 function placeOf(doc: ScreenplayDoc, elementId: string): string {
-  let scene = 0;
+  const nos = sceneNumbers(doc.elements);
+  let scene: string | undefined;
   for (const el of doc.elements) {
-    if (el.type === 'scene') scene++;
+    scene = nos.get(el.id) ?? scene;
     if (el.id === elementId) return `${scene ? `Scene ${scene} · ` : ''}${LABEL[el.type] ?? el.type}`;
   }
   return 'A line since removed';

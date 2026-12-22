@@ -148,11 +148,72 @@ export function pageStarts(elements: ScriptElement[]): number[] {
   return pages;
 }
 
-export function sceneNumbers(elements: ScriptElement[]): Map<string, number> {
-  const out = new Map<string, number>();
-  let n = 0;
-  for (const e of elements) if (e.type === 'scene') out.set(e.id, ++n);
+/** "12", "12A" and "A12" all belong to scene 12. */
+const numberRoot = (no: string): string => /\d+/.exec(no)?.[0] ?? no;
+
+/** A, B … Z, AA, AB … */
+function letters(i: number): string {
+  let s = '';
+  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+
+export const scenesLocked = (elements: ScriptElement[]): boolean => elements.some((e) => e.type === 'scene' && !!e.no);
+
+/**
+ * Each scene heading's number. Unlocked scripts count from 1. Once numbers
+ * are locked they stay with their scenes, and a scene added since is
+ * numbered around them: after 12 comes 12A, before 1 comes A1, and between
+ * 12 and 12A comes A12A.
+ */
+export function sceneNumbers(elements: ScriptElement[]): Map<string, string> {
+  const scenes = elements.filter((e) => e.type === 'scene');
+  if (!scenesLocked(elements)) return new Map(scenes.map((e, i) => [e.id, String(i + 1)]));
+  const used = new Set(scenes.map((e) => e.no).filter(Boolean));
+  const out = new Map<string, string>();
+  let prev: string | null = null;
+  scenes.forEach((e, i) => {
+    if (e.no) {
+      prev = e.no;
+      out.set(e.id, e.no);
+      return;
+    }
+    const next = scenes.slice(i + 1).find((x) => x.no)?.no;
+    const before = next && (prev === null || numberRoot(prev) === numberRoot(next)) ? next : null;
+    let no = '';
+    for (let k = 0; !no || used.has(no); k++) no = before ? `${letters(k)}${before}` : `${numberRoot(prev ?? '')}${letters(k)}`;
+    used.add(no);
+    out.set(e.id, no);
+  });
   return out;
+}
+
+/** Fix every scene's current number to it, or go back to counting from 1. */
+export function lockScenes(elements: ScriptElement[], lock: boolean): ScriptElement[] {
+  const nos = sceneNumbers(elements);
+  return elements.map((e) => {
+    if (e.type === 'scene' && lock) return { ...e, no: nos.get(e.id) };
+    if (e.no === undefined) return e;
+    const { no: _no, ...rest } = e; // eslint-disable-line @typescript-eslint/no-unused-vars
+    return rest;
+  });
+}
+
+const SCENE_NO = /^[A-Z]{0,3}\d{1,4}[A-Z]{0,3}$/;
+/** A scene number read from a file, or undefined when it isn't one we can use. */
+const readNo = (s: string | null | undefined): string | undefined => {
+  const t = (s ?? '').trim().toUpperCase().replace(/\.$/, '');
+  return SCENE_NO.test(t) ? t : undefined;
+};
+/** Numbers from a file count only if every scene has its own. */
+function keepNumbers(els: ScriptElement[]): ScriptElement[] {
+  const nos = els.filter((e) => e.type === 'scene').map((e) => e.no);
+  return nos.length && nos.every(Boolean) && new Set(nos).size === nos.length ? els : lockScenes(els, false);
+}
+
+/** Script lines each element takes, with the space before it (what page length is counted in). */
+export function lineCounts(elements: ScriptElement[]): number[] {
+  return elements.map((e, i) => (i === 0 ? 0 : BEFORE[e.type]) + wrappedLines(e.text, WIDTH[e.type]));
 }
 
 // ── Fountain ─────────────────────────────────────────────────────────────────
@@ -189,7 +250,7 @@ export function parseFountain(src: string): { elements: ScriptElement[]; titlePa
   }
 
   const out: ScriptElement[] = [];
-  const push = (type: ElementType, t: string) => out.push({ id: newId(), type, text: t });
+  const push = (type: ElementType, t: string, no?: string) => out.push({ id: newId(), type, text: t, ...(no ? { no } : {}) });
   const blank = (i: number) => i < 0 || i >= lines.length || lines[i].trim() === '';
 
   for (let i = 0; i < lines.length; i++) {
@@ -206,7 +267,8 @@ export function parseFountain(src: string): { elements: ScriptElement[]; titlePa
       continue;
     }
     if ((line.startsWith('.') && !line.startsWith('..')) || (blank(i - 1) && SCENE_RE.test(line))) {
-      push('scene', (line.startsWith('.') ? line.slice(1) : line).replace(/\s+#[^#]+#$/, '').toUpperCase());
+      const num = /\s+#([^#]+)#$/.exec(line);
+      push('scene', (line.startsWith('.') ? line.slice(1) : line).replace(/\s+#[^#]+#$/, '').toUpperCase(), readNo(num?.[1]));
       continue;
     }
     if (line.startsWith('>') || (blank(i - 1) && blank(i + 1) && line === line.toUpperCase() && /TO:$/.test(line))) {
@@ -234,7 +296,7 @@ export function parseFountain(src: string): { elements: ScriptElement[]; titlePa
     while (i + 1 < lines.length && lines[i + 1].trim() !== '') para += `\n${lines[++i]}`;
     push('action', para);
   }
-  return { elements: out.length ? out : [{ id: newId(), type: 'scene', text: '' }], titlePage };
+  return { elements: out.length ? keepNumbers(out) : [{ id: newId(), type: 'scene', text: '' }], titlePage };
 }
 
 export function toFountain(doc: ScreenplayDoc, title: string): string {
@@ -248,6 +310,7 @@ export function toFountain(doc: ScreenplayDoc, title: string): string {
     tp.contact && `Contact: ${tp.contact.replace(/\n/g, '\n    ')}`,
   ].filter(Boolean);
   const body: string[] = [];
+  const nos = scenesLocked(doc.elements) ? sceneNumbers(doc.elements) : null;
   doc.elements.forEach((e, i) => {
     const t = e.text;
     const prev = doc.elements[i - 1];
@@ -255,7 +318,7 @@ export function toFountain(doc: ScreenplayDoc, title: string): string {
     if (gap && body.length) body.push('');
     switch (e.type) {
       case 'scene':
-        body.push(SCENE_RE.test(t) ? t.toUpperCase() : `.${t.toUpperCase()}`);
+        body.push(`${SCENE_RE.test(t) ? t.toUpperCase() : `.${t.toUpperCase()}`}${nos ? ` #${nos.get(e.id)}#` : ''}`);
         break;
       case 'character':
         body.push(t === t.toUpperCase() && /[A-Z]/.test(t) ? t : `@${t}`);
@@ -305,10 +368,12 @@ function xml(s: string): string {
 }
 
 export function toFdx(doc: ScreenplayDoc, title: string): string {
+  const nos = scenesLocked(doc.elements) ? sceneNumbers(doc.elements) : null;
   const paras = doc.elements
     .map((e) => {
+      const num = nos && e.type === 'scene' ? ` Number="${nos.get(e.id)}"` : '';
       const align = e.type === 'centered' ? ' Alignment="Center"' : '';
-      return `    <Paragraph Type="${FDX_TYPE[e.type]}"${align}>\n      <Text>${xml(e.text)}</Text>\n    </Paragraph>`;
+      return `    <Paragraph Type="${FDX_TYPE[e.type]}"${num}${align}>\n      <Text>${xml(e.text)}</Text>\n    </Paragraph>`;
     })
     .join('\n');
   const tp = doc.titlePage ?? {};
@@ -353,11 +418,12 @@ export function parseFdx(src: string): { elements: ScriptElement[]; titlePage: T
   content?.querySelectorAll(':scope > Paragraph').forEach((p) => {
     const type = FROM_FDX[p.getAttribute('Type') ?? ''] ?? 'action';
     const text = [...p.querySelectorAll('Text')].map((t) => t.textContent ?? '').join('');
-    elements.push({ id: newId(), type: p.getAttribute('Alignment') === 'Center' && type === 'action' ? 'centered' : type, text });
+    const no = type === 'scene' ? readNo(p.getAttribute('Number')) : undefined;
+    elements.push({ id: newId(), type: p.getAttribute('Alignment') === 'Center' && type === 'action' ? 'centered' : type, text, ...(no ? { no } : {}) });
   });
   const tpTexts = [...dom.querySelectorAll('TitlePage Paragraph')].map((p) => [...p.querySelectorAll('Text')].map((t) => t.textContent ?? '').join('').trim()).filter(Boolean);
   return {
-    elements: elements.length ? elements : [{ id: newId(), type: 'scene', text: '' }],
+    elements: elements.length ? keepNumbers(elements) : [{ id: newId(), type: 'scene', text: '' }],
     titlePage: { title: tpTexts[0] },
   };
 }
@@ -503,9 +569,15 @@ export function propNames(p: Pick<Prop, 'name' | 'aliases'>): string[] {
   return [p.name, ...(p.aliases ?? '').split(',')].map((s) => s.trim()).filter((s) => s.length > 1);
 }
 
-function mentionsWord(text: string, word: string): boolean {
-  const w = word.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return !!w && new RegExp(`(^|[^\\p{L}\\p{N}])${w}(?=$|[^\\p{L}\\p{N}])`, 'iu').test(text);
+/** Compiled once per word: these run over every scene on every edit. */
+const wordRes = new Map<string, RegExp>();
+
+export function mentionsWord(text: string, word: string): boolean {
+  const w = word.trim().toLowerCase();
+  if (!w || !text.toLowerCase().includes(w)) return false;
+  let re = wordRes.get(w);
+  if (!re) wordRes.set(w, (re = new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'iu')));
+  return re.test(text);
 }
 
 /** For each shot id, the props its part of the script mentions (same rule as the server). */
