@@ -37,6 +37,10 @@ function fakeOllama(models: string[]): Fake {
         return res.end(JSON.stringify({ status: 'success' }));
       }
       if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion'] }));
+      if (b.model === 'qwen3.8:27b' && b.messages?.[0]?.content === 'slow') {
+        res.on('close', () => f.hits.push('hung up'));
+        return; // never answers
+      }
       if (req.url === '/v1/chat/completions') return res.end(JSON.stringify({ choices: [{ message: { content: `from ${b.model}` } }] }));
       if (req.url === '/v1/embeddings') return res.end(JSON.stringify({ data: [{ index: 0, embedding: [1, 0] }] }));
       res.statusCode = 404;
@@ -122,4 +126,18 @@ test('/api/pull installs on the pinned backend; then the model routes there', as
 
 test('unknown backend is a 400', async () => {
   assert.equal((await chat('qwen3.8:27b', 'nope')).status, 400);
+});
+
+test('when the caller hangs up, the model request is cancelled too', async () => {
+  gpu.hits.length = 0;
+  await assert.rejects(
+    fetch(`${base}/v1/chat/completions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${INTERNAL}`, 'Content-Type': 'application/json', 'X-DeadChat-Backend': 'gpu-box' },
+      body: JSON.stringify({ model: 'qwen3.8:27b', messages: [{ role: 'user', content: 'slow' }], stream: false }),
+      signal: AbortSignal.timeout(500),
+    }),
+  );
+  for (let i = 0; i < 30 && !gpu.hits.includes('hung up'); i++) await new Promise((r) => setTimeout(r, 50));
+  assert.ok(gpu.hits.includes('hung up'), gpu.hits.join(', '));
 });

@@ -347,6 +347,23 @@ test('tracker down: the track stage waits (retryable), it does not fail', { skip
   }
 });
 
+test('a job that runs out of time counts as a failed attempt; a refused connection waits', { skip }, async () => {
+  const { ufoConfig } = require('./config') as typeof import('./config');
+  const { chat, GatewayError } = require('./gateway') as typeof import('./gateway');
+  const silent = http.createServer(() => undefined).listen(0);
+  const saved = ufoConfig.gatewayUrl;
+  try {
+    ufoConfig.gatewayUrl = `http://127.0.0.1:${(silent.address() as AddressInfo).port}`;
+    await assert.rejects(chat({ model: 'm', user: 'x', timeoutMs: 200 }), (e: unknown) => !(e instanceof GatewayError) && /timed out/.test((e as Error).message));
+    ufoConfig.gatewayUrl = 'http://127.0.0.1:9';
+    await assert.rejects(chat({ model: 'm', user: 'x' }), (e: unknown) => e instanceof GatewayError && e.retryable);
+  } finally {
+    ufoConfig.gatewayUrl = saved;
+    silent.closeAllConnections();
+    silent.close();
+  }
+});
+
 test('tab API: status, search, case detail with evidence, page text and image, timeline', { skip }, async () => {
   const get = async (p: string) => {
     const r = await fetch(`${base}${p}`, { headers: { Authorization: adminAuth } });
