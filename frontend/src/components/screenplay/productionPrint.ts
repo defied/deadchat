@@ -30,7 +30,7 @@ export function breakdownHtml(title: string, rows: SceneRow[]): string {
     'Breakdown sheets',
     rows
       .map(
-        (r) => `<div class="sheet"><h2>${esc(r.no)}. ${esc(r.heading)}</h2><p>${pagesText(r.eighths)} pages · about ${hoursText(r.minutes)}${r.synopsis ? `<br>${esc(r.synopsis)}` : ''}</p><div class="grid">${CATEGORIES.map((c) => {
+        (r) => `<div class="sheet"><h2>${esc(r.no)}. ${esc(r.heading)}</h2><p>${pagesText(r.eighths)} pages${r.synopsis ? `<br>${esc(r.synopsis)}` : ''}</p><div class="grid">${CATEGORIES.map((c) => {
           const items = r.items.filter((i) => i.cat === c);
           return items.length ? `<section><h3>${CATEGORY_LABEL[c]}</h3>${items.map((i) => `<p>${esc(i.name)}</p>`).join('')}</section>` : '';
         }).join('')}</div></div>`,
@@ -41,10 +41,10 @@ export function breakdownHtml(title: string, rows: SceneRow[]): string {
 
 export function scheduleHtml(title: string, plan: Schedule): string {
   const row = (r: SceneRow) =>
-    `<tr class="${tone(r)}"><td>${esc(r.no)}</td><td><b>${esc(r.heading)}</b>${r.synopsis ? `<br>${esc(r.synopsis)}` : ''}</td><td>${esc(r.cast.join(', '))}</td><td>${pagesText(r.eighths)}</td><td>${hoursText(r.minutes)}</td></tr>`;
+    `<tr class="${tone(r)}"><td>${esc(r.no)}</td><td><b>${esc(r.heading)}</b>${r.synopsis ? `<br>${esc(r.synopsis)}` : ''}</td><td>${esc(r.cast.join(', '))}</td><td>${pagesText(r.eighths)}</td><td>${r.minutes == null ? '' : hoursText(r.minutes)}</td></tr>`;
   const days = plan.days.map(
     (d) =>
-      `<tr class="day"><td colspan="5">${esc(dayName(d))}${d.note ? ` · ${esc(d.note)}` : ''}</td></tr>${d.scenes.map(row).join('')}<tr class="end"><td colspan="3">End of day ${d.n}</td><td>${pagesText(d.eighths)}</td><td>${hoursText(d.minutes)}</td></tr>`,
+      `<tr class="day"><td colspan="5">${esc(dayName(d))}${d.note ? ` · ${esc(d.note)}` : ''}</td></tr>${d.scenes.map(row).join('')}<tr class="end"><td colspan="3">End of day ${d.n}</td><td>${pagesText(d.eighths)}</td><td>${d.minutes ? hoursText(d.minutes) : ''}</td></tr>`,
   );
   const left = plan.unscheduled.length ? `<tr class="day"><td colspan="5">Not placed</td></tr>${plan.unscheduled.map(row).join('')}` : '';
   return page(title, 'Shooting schedule', `<table><thead><tr><th>Scene</th><th>Set</th><th>Cast</th><th>Pages</th><th>Time</th></tr></thead><tbody>${days.join('')}${left}</tbody></table>`);

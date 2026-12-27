@@ -56,13 +56,17 @@ test('tags: add, take out, put back, rename and merge', () => {
   assert.deepEqual([items(d, 'a'), items(d, 'c')], [['props:Kitchen knife', 'sound:Shouting'], ['cast:BOB', 'sound:Shouting']]);
 });
 
-test('time comes from pages, from shots once they add up to more, or from you', () => {
+test('minutes are only what someone entered, never a guess', () => {
   const d = doc();
-  assert.deepEqual([sceneRows(d)[2].minutes, sceneRows(d)[2].timed], [12, 'pages']);
   d.shots = [{ id: 's1', anchorId: 'c1' }, { id: 's2', anchorId: 'c1', setup: { movement: 'Arc' } }];
-  assert.deepEqual([sceneRows(d)[2].minutes, sceneRows(d)[2].timed], [65, 'shots']);
-  const own = sceneRows(setSceneInfo(d, 'c', { minutes: 90 }))[2];
-  assert.deepEqual([own.minutes, own.timed], [90, 'you']);
+  assert.equal(sceneRows(d)[2].minutes, null);
+  const own = setSceneInfo(d, 'c', { minutes: 90 });
+  assert.equal(sceneRows(own)[2].minutes, 90);
+  assert.equal(sceneRows(setSceneInfo(own, 'c', { minutes: undefined }))[2].minutes, null);
+  // A day adds up what's entered and counts what isn't.
+  const day = moveStrip(moveStrip({ ...own, production: { ...own.production, days: [{ id: 'd1' }], maxHours: 1 } }, 'a', 'd1'), 'c', 'd1');
+  const [one] = schedule(sceneRows(day), day.production).days;
+  assert.deepEqual([one.minutes, one.untimed, one.flags.map((f) => f.text)], [90, 1, ['1h 30m, over your 1h a day']]);
 });
 
 test('schedule: dates skip days off, and long days, absences and short nights are flagged', () => {

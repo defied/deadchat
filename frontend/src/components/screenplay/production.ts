@@ -47,9 +47,8 @@ export interface SceneRow {
   time: string;
   part: DayPart;
   eighths: number;
-  minutes: number;
-  /** Where the minutes come from. */
-  timed: 'you' | 'shots' | 'pages';
+  /** Shooting time someone entered; null until they do. It's never guessed. */
+  minutes: number | null;
   synopsis: string;
   items: SceneItem[];
   /** Cast names in capitals. */
@@ -82,23 +81,6 @@ export function readHeading(text: string, before: DayPart = 'day'): Pick<SceneRo
           ? before
           : 'day';
   return { place, set: bits.join(' - '), location: bits[0] ?? '', time, part };
-}
-
-// Rules of thumb, for a schedule you can start from. Both can be set per scene.
-/** About 10 hours for 6 pages. */
-const MINUTES_PER_EIGHTH = 12;
-const MINUTES_PER_SCENE = 15;
-const MINUTES_PER_SHOT = 20;
-/** Extra to rig and rehearse a moving camera. */
-const MINUTES_PER_MOVE = 10;
-
-function estimate(eighths: number, shots: Shot[]): Pick<SceneRow, 'minutes' | 'timed'> {
-  const pages = eighths * MINUTES_PER_EIGHTH;
-  const boarded = shots.length
-    ? MINUTES_PER_SCENE + shots.reduce((n, s) => n + MINUTES_PER_SHOT + (s.setup?.movement && s.setup.movement !== 'Static' ? MINUTES_PER_MOVE : 0), 0)
-    : 0;
-  // A few shots pinned so far shouldn't make a long scene look quick.
-  return boarded > pages ? { minutes: boarded, timed: 'shots' } : { minutes: pages, timed: 'pages' };
 }
 
 const nameRes = new Map<string, RegExp>();
@@ -177,7 +159,7 @@ export function sceneRows(doc: ScreenplayDoc): SceneRow[] {
         heading: el.text.trim(),
         ...head,
         eighths,
-        ...(mine?.minutes ? { minutes: mine.minutes, timed: 'you' as const } : estimate(eighths, own)),
+        minutes: mine?.minutes ?? null,
         synopsis: mine?.synopsis ?? '',
         items,
         cast: items.filter((x) => x.cat === 'cast').map((x) => x.name),
@@ -290,7 +272,7 @@ export const limits = (p: Production | undefined) => ({ maxEighths: p?.maxEighth
 /**
  * A first schedule: scenes at one location together, day work before night
  * work, next the location that shares the most cast, days filled up to the
- * limits.
+ * limits. A scene with no minutes entered counts by its pages only.
  */
 export function autoSchedule(rows: SceneRow[], max: { maxEighths: number; maxMinutes: number }): Pick<Production, 'days' | 'strips'> {
   const days: ShootDay[] = [];
@@ -310,7 +292,7 @@ export function autoSchedule(rows: SceneRow[], max: { maxEighths: number; maxMin
       scenes: [...g].sort((a, b) => order[a.part] - order[b.part] || a.set.localeCompare(b.set) || rows.indexOf(a) - rows.indexOf(b)),
       cast: new Set(g.flatMap((r) => r.cast)),
       eighths: g.reduce((n, r) => n + r.eighths, 0),
-      minutes: g.reduce((n, r) => n + r.minutes, 0),
+      minutes: g.reduce((n, r) => n + (r.minutes ?? 0), 0),
     }));
     if (left.length) open();
     let last: Set<string> | null = null;
@@ -322,10 +304,10 @@ export function autoSchedule(rows: SceneRow[], max: { maxEighths: number; maxMin
       // Don't move the company for a sliver of a day.
       if (!fits && (pages > max.maxEighths / 2 || minutes > max.maxMinutes / 2)) open();
       for (const r of g.scenes) {
-        if (pages && (pages + r.eighths > max.maxEighths || minutes + r.minutes > max.maxMinutes)) open();
+        if (pages && (pages + r.eighths > max.maxEighths || minutes + (r.minutes ?? 0) > max.maxMinutes)) open();
         strips.push({ id: r.id, day: days[days.length - 1].id });
         pages += r.eighths;
-        minutes += r.minutes;
+        minutes += r.minutes ?? 0;
       }
       last = g.cast;
     }
@@ -344,7 +326,10 @@ export interface DayRow {
   note: string;
   scenes: SceneRow[];
   eighths: number;
+  /** Of the scenes that have minutes entered. */
   minutes: number;
+  /** Scenes still without minutes. */
+  untimed: number;
   flags: Flag[];
 }
 
@@ -393,14 +378,15 @@ export function schedule(rows: SceneRow[], p: Production | undefined): Schedule 
       note: d.note ?? '',
       scenes,
       eighths: scenes.reduce((n, r) => n + r.eighths, 0),
-      minutes: scenes.reduce((n, r) => n + r.minutes, 0),
+      minutes: scenes.reduce((n, r) => n + (r.minutes ?? 0), 0),
+      untimed: scenes.filter((r) => r.minutes == null).length,
       flags: [],
     };
   });
   days.forEach((d, i) => {
     const before = days[i - 1];
     if (d.eighths > max.maxEighths) d.flags.push({ kind: 'long', text: `${pagesText(d.eighths)} pages, over your ${pagesText(max.maxEighths)} a day` });
-    if (d.minutes > max.maxMinutes) d.flags.push({ kind: 'long', text: `About ${hoursText(d.minutes)}, over your ${hoursText(max.maxMinutes)} a day` });
+    if (d.minutes > max.maxMinutes) d.flags.push({ kind: 'long', text: `${hoursText(d.minutes)}, over your ${hoursText(max.maxMinutes)} a day` });
     if (d.date) {
       const cast = new Set(d.scenes.flatMap((r) => r.cast));
       for (const a of p?.away ?? []) {

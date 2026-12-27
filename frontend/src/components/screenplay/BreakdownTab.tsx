@@ -12,7 +12,7 @@ import wsManager from '../../api/ws';
 import { Alert, EmptyState, errorMessage } from '../ui';
 import { useReadOnly } from './access';
 import { propNames } from './format';
-import { CATEGORIES, CATEGORY_LABEL, addTags, hoursText, pagesText, readPages, removeItem, renameTag, sceneRows, setSceneInfo, type SceneRow } from './production';
+import { CATEGORIES, CATEGORY_LABEL, addTags, pagesText, readPages, removeItem, renameTag, sceneRows, setSceneInfo, type SceneRow } from './production';
 import { breakdownHtml, openPrint } from './productionPrint';
 
 interface Props {
@@ -42,7 +42,7 @@ function useBreakdown(id: number) {
   return { state: q.data, loadError: q.error, set: (s: BreakdownState) => qc.setQueryData(key, s) };
 }
 
-/** A number typed freely and read when you leave the box; emptied goes back to the estimate. */
+/** A number typed freely and read when you leave the box; emptied clears it. */
 export function LooseInput({ value, read, onSet, label, readOnly, placeholder }: { value: string; read: (s: string) => number | null; onSet: (n: number | undefined) => void; label: string; readOnly?: boolean; placeholder?: string }) {
   const [text, setText] = useState(value);
   useEffect(() => setText(value), [value]);
@@ -227,13 +227,6 @@ export function BreakdownTab({ screenplayId, title, doc, update, undo, canUndo, 
                   <span>Pages</span>
                   <LooseInput value={pagesText(row.eighths)} read={readPages} label="Length in pages and eighths. Clear it to measure from the script." readOnly={readOnly} onSet={(n) => update((d) => setSceneInfo(d, row.id, { eighths: n }))} />
                 </label>
-                <label>
-                  <span>Minutes to shoot</span>
-                  <LooseInput value={String(row.minutes)} read={(s) => (Number(s) >= 1 && Number(s) <= 6000 ? Math.round(Number(s)) : null)} label="Minutes to shoot. Clear it to use the estimate." readOnly={readOnly} onSet={(n) => update((d) => setSceneInfo(d, row.id, { minutes: n }))} />
-                </label>
-                <span className="field-hint">
-                  {row.timed === 'you' ? `${hoursText(row.minutes)}, set by you` : row.timed === 'shots' ? `Estimated from its ${row.shots.length} shot${row.shots.length === 1 ? '' : 's'}` : 'Estimated from its length'}
-                </span>
               </div>
               <textarea
                 className="sp-bd-synopsis"

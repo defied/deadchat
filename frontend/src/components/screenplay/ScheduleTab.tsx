@@ -12,7 +12,7 @@ import { useReadOnly } from './access';
 import { LooseInput, stripClass } from './BreakdownTab';
 import { newId } from './format';
 import { SpImage } from './media';
-import { DEFAULTS, addDay, autoSchedule, castList, dateText, hoursText, limits, moveStrip, pagesText, readPages, removeDay, sceneRows, schedule, shiftDay, workDays, type DayRow, type SceneRow } from './production';
+import { DEFAULTS, addDay, autoSchedule, castList, dateText, hoursText, limits, moveStrip, pagesText, readPages, removeDay, sceneRows, schedule, setSceneInfo, shiftDay, workDays, type DayRow, type SceneRow } from './production';
 import { openPrint, scheduleHtml, workDaysHtml } from './productionPrint';
 
 interface Props {
@@ -25,6 +25,8 @@ interface Props {
 }
 
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+const readMinutes = (s: string) => (Number(s) >= 1 && Number(s) <= 6000 ? Math.round(Number(s)) : null);
 
 /** The picture of a scene's first shot that has one. */
 function thumbOf(shots: Shot[], detail?: Detail): number | null {
@@ -54,6 +56,7 @@ export function ScheduleTab({ title, doc, detail, update, undo, canUndo }: Props
   const max = limits(p);
   const total = rows.reduce((n, r) => n + r.eighths, 0);
   const off = p?.daysOff ?? DEFAULTS.daysOff;
+  const untimed = rows.filter((r) => r.minutes == null).length;
   const flags = plan.days.reduce((n, d) => n + d.flags.length, 0);
 
   const auto = () => {
@@ -110,10 +113,25 @@ export function ScheduleTab({ title, doc, detail, update, undo, canUndo }: Props
           {r.heading}
           <small>{[r.synopsis, r.cast.join(', ')].filter(Boolean).join(' · ')}</small>
         </span>
-        <span className="sp-strip-len" title={r.timed === 'you' ? 'Time set by you' : r.timed === 'shots' ? 'Time estimated from its shots' : 'Time estimated from its length'}>
-          {pagesText(r.eighths)}
-          <small>{hoursText(r.minutes)}</small>
-        </span>
+        <span className="sp-strip-len" title="Pages">{pagesText(r.eighths)}</span>
+        {/* Selecting text in the box mustn't pick up the strip. */}
+        <label
+          className={`sp-strip-min${r.minutes == null && !readOnly ? ' missing' : ''}`}
+          draggable
+          onDragStart={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <LooseInput
+            value={r.minutes == null ? '' : String(r.minutes)}
+            read={readMinutes}
+            label={`Minutes to shoot scene ${r.no}${r.minutes == null ? ' (needs a value)' : ''}`}
+            readOnly={readOnly}
+            onSet={(n) => update((d) => setSceneInfo(d, r.id, { minutes: n }))}
+          />
+          min
+        </label>
         {!readOnly && (
           <select value={day?.id ?? ''} aria-label={`Shoot day for scene ${r.no}`} title="Move to another day" onChange={(e) => update((d) => moveStrip(d, r.id, e.target.value || null))}>
             <option value="">Not placed</option>
@@ -144,6 +162,7 @@ export function ScheduleTab({ title, doc, detail, update, undo, canUndo }: Props
         )}
         <span className="sp-mini-status">
           {pagesText(total)} pages · {rows.length} scene{rows.length === 1 ? '' : 's'} · {plan.days.length} day{plan.days.length === 1 ? '' : 's'}
+          {untimed > 0 && ` · ${untimed} without minutes`}
           {flags > 0 && <span className="sp-sched-warn"><AlertTriangle size={12} /> {flags} to check</span>}
         </span>
         <span className="sp-grow" />
@@ -183,7 +202,7 @@ export function ScheduleTab({ title, doc, detail, update, undo, canUndo }: Props
                 <header>
                   <strong>Day {d.n}</strong>
                   {d.date && <span>{dateText(d.date)}</span>}
-                  <span className="sp-day-sum">{pagesText(d.eighths)} pages · {hoursText(d.minutes)}</span>
+                  <span className="sp-day-sum">{pagesText(d.eighths)} pages{d.minutes > 0 && ` · ${hoursText(d.minutes)}`}{d.untimed > 0 && ` · ${d.untimed} without minutes`}</span>
                   <input
                     className="sp-day-note"
                     value={d.note}
