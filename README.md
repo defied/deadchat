@@ -150,7 +150,7 @@ Meta tokens are renewed automatically about once a week (they expire after 60 da
   - **Everything needed** lists each item with its scenes; rename it everywhere, or merge two. Prints breakdown sheets.
 - **Schedule tab:** a stripboard of shoot days.
   - **Build schedule** groups scenes by location, day work before night work, and fills days up to your page and hour limits. Drag strips to change it, or use the day menu on each strip. New scenes wait under **Not placed**.
-  - Shooting times are estimates (12 minutes per eighth of a page, or the scene's shots if they add up to more: 15 minutes a scene, 20 a shot, 10 more for a camera move). Set your own per scene in Breakdown.
+  - Each card has a box for its minutes to shoot. It's never filled in for you, and stays highlighted until it has a value. Day totals and the hour limit count the minutes entered so far.
   - Warns about days over your limits, cast who aren't available, and a daylight start straight after a night finish.
   - **Cast days** is the Day Out of Days: start, work, hold and finish for each cast member. Prints the schedule and the cast days.
 - **Sound tab:** describe what you want ("a storm hitting an old lighthouse, a distant foghorn, something mournful on cello"), or point it at a shot, a scene or the whole script.
