@@ -96,6 +96,7 @@ metadata:
     app.kubernetes.io/part-of: deadchat
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: deadchat-backend
@@ -189,6 +190,7 @@ metadata:
     app.kubernetes.io/part-of: deadchat
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: deadchat-frontend
@@ -603,6 +605,7 @@ metadata:
     app.kubernetes.io/part-of: deadchat
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   strategy:
     type: Recreate
   selector:
@@ -661,6 +664,7 @@ metadata:
     app.kubernetes.io/part-of: deadchat
 spec:
   replicas: 1
+  revisionHistoryLimit: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: ufo-vision
