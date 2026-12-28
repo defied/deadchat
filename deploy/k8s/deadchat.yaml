@@ -73,6 +73,8 @@ data:
   # the out-of-band secret deadchat-ufo-secret.
   UFO_DATA_DIR: "/ufo-data"
   UFO_CACHE_DIR: "/ufo-cache"
+  # Rendered pages and video frames, re-created when needed; least recently used go first.
+  UFO_CACHE_MAX_GB: "50"
   UFO_GATEWAY_URL: "http://deadchat-backend:3000"
   # Every pipeline model call runs on this backend (no failover to the Mac, no substitute
   # models); missing models are pulled onto it automatically.
@@ -101,7 +103,7 @@ spec:
     metadata:
       annotations:
         # Env comes from the ConfigMap, read at start: change this to restart after a config change.
-        deadchat/config-rev: "2026-12-21-gpu-context"
+        deadchat/config-rev: "2026-12-27-ufo-cache-limit"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
@@ -159,7 +161,7 @@ spec:
             readOnly: true
         - name: ufo-cache
           persistentVolumeClaim:
-            claimName: ufo-cache
+            claimName: ufo-cache-home
 ---
 apiVersion: v1
 kind: Service
@@ -433,10 +435,11 @@ spec:
 apiVersion: v1
 kind: PersistentVolume
 metadata:
-  name: ufo-cache-pv
+  # A PV's hostPath can't be changed in place, hence a new name (was ufo-cache-pv, /opt/deadchat-ufo/cache).
+  name: ufo-cache-home-pv
   labels:
     type: local
-    deadchat/volume: ufo-cache
+    deadchat/volume: ufo-cache-home
 spec:
   storageClassName: manual
   capacity:
@@ -445,13 +448,14 @@ spec:
     - ReadWriteOnce
   persistentVolumeReclaimPolicy: Retain
   hostPath:
-    path: /opt/deadchat-ufo/cache
+    # On the big /home disk: the node's root disk is small, and filling it evicts every pod.
+    path: /home/service-configs/deadchat-ufo-cache
     type: DirectoryOrCreate
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: ufo-cache
+  name: ufo-cache-home
   namespace: deadchat
   annotations:
     argocd.argoproj.io/sync-options: Prune=false
@@ -462,7 +466,7 @@ spec:
     - ReadWriteOnce
   selector:
     matchLabels:
-      deadchat/volume: ufo-cache
+      deadchat/volume: ufo-cache-home
   resources:
     requests:
       storage: 200Gi
@@ -607,7 +611,7 @@ spec:
   template:
     metadata:
       annotations:
-        deadchat/config-rev: "2026-12-21-gpu-context"
+        deadchat/config-rev: "2026-12-27-ufo-cache-limit"
         # Tracing: the OpenTelemetry Operator adds the Node.js agent at pod start and sends to SigNoz.
         instrumentation.opentelemetry.io/inject-nodejs: "signoz/default"
       labels:
@@ -645,7 +649,7 @@ spec:
             readOnly: true
         - name: ufo-cache
           persistentVolumeClaim:
-            claimName: ufo-cache
+            claimName: ufo-cache-home
 ---
 apiVersion: apps/v1
 kind: Deployment

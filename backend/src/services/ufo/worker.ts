@@ -5,6 +5,7 @@
 import { migrate, getSetting, setSetting, q } from './db';
 import { claim, done, enqueue, failed, defer, resetStale, GPU_STAGES, STAGES, type Stage, type Task } from './tasks';
 import { runStage } from './pipeline';
+import { startCachePruning } from './cache';
 import { ufoConfig } from './config';
 import { TRIAGE_KEY } from './relevance';
 import { ensureModel, GatewayError, type ModelCheck } from './gateway';
@@ -135,6 +136,7 @@ export async function startUfoWorker(): Promise<void> {
   const r = await requeueRoutingFailures();
   if (r) console.log(`[ufo] re-queued ${r} task(s) that failed on model routing`);
   running = true;
+  startCachePruning();
   console.log(
     `[ufo] worker started: data ${ufoConfig.dataDir}, OCR ${ufoConfig.ocrModel}, extract ${ufoConfig.extractModel}, ` +
       `embed ${ufoConfig.embedModel}, vision ${ufoConfig.visionModel}, tracker ${ufoConfig.trackerUrl || 'off'}, ` +

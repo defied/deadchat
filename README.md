@@ -253,6 +253,8 @@ Interactive requests never wait on batch work. Pause and resume from the tab, or
    uses to call the gateway). It never changes an existing secret, because the database on disk
    was set up with that password. The database lives in `/opt/deadchat-ufo/postgres` on the node and
    survives restarts and redeploys. To start over, delete that folder **and** the secret.
+   Rendered page images and video frames are cached in `/home/service-configs/deadchat-ufo-cache`, up to
+   `UFO_CACHE_MAX_GB` (default 50, 0 = no limit); they are safe to delete.
 3. Check: `kubectl -n deadchat get secret deadchat-ufo-secret` and
    `kubectl -n deadchat get pods -l app.kubernetes.io/name=ufo-postgres` (Running, 1/1).
 4. Models: nothing to do. Every pipeline call is pinned to `UFO_BACKEND` (`gpu-box`), so it never
