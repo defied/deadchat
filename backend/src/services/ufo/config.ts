@@ -12,6 +12,8 @@ export const ufoConfig = {
   dataDir: env('UFO_DATA_DIR', '/ufo-data'),
   /** Rendered page images and video frames. */
   cacheDir: env('UFO_CACHE_DIR', '/ufo-cache'),
+  /** Size limit for that cache; the least recently used images go first. 0 = no limit. */
+  cacheMaxBytes: parseFloat(env('UFO_CACHE_MAX_GB', '50')) * 1024 ** 3,
 
   /** The deadchat gateway the worker calls (OpenAI-compatible /v1 and Ollama /api). */
   gatewayUrl: env('UFO_GATEWAY_URL', 'http://127.0.0.1:3000').replace(/\/+$/, ''),

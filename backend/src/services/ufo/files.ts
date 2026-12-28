@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import sharp from 'sharp';
+import { touch } from './cache';
 import { cachePath, dataPath, ufoConfig } from './config';
 
 const run = promisify(execFile);
@@ -125,7 +126,10 @@ export async function textFile(rel: string): Promise<string> {
  */
 export async function pageImage(sourceId: number, rel: string, kind: Kind, page: number, maxSide = 2000): Promise<string> {
   const out = cachePath('pages', String(sourceId), `${page}.png`);
-  if (fs.existsSync(out)) return out;
+  if (fs.existsSync(out)) {
+    await touch(out);
+    return out;
+  }
   await fs.promises.mkdir(path.dirname(out), { recursive: true });
   const tmp = `${out}.tmp-${process.pid}`;
   if (kind === 'pdf') {
@@ -187,6 +191,8 @@ export async function videoFrames(sourceId: number, rel: string, durationS: numb
     const f = path.join(dir, `${i}.jpg`);
     if (!fs.existsSync(f)) {
       await run('ffmpeg', ['-v', 'error', '-ss', t.toFixed(2), '-i', dataPath(rel), '-frames:v', '1', '-vf', 'scale=1280:-2', '-q:v', '3', '-y', f], BIG);
+    } else {
+      await touch(f);
     }
     if (fs.existsSync(f)) out.push(f);
   }
