@@ -1,7 +1,7 @@
 # UFO object tracker (deploy/gpu-box/ufo-vision), run in the cluster next to the UFO worker.
 # Classical OpenCV, CPU only. Published as ghcr.io/<owner>/deadchat-backend:vision-<sha> so it
 # shares the backend package's (public) visibility; see .github/workflows/build.yml.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # Pick up Debian security fixes released since the base image was built.
 RUN apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/*
