@@ -4,6 +4,8 @@
 
 import db from '../db/connection';
 import type { Job, JobType, JobStatus } from '../types/models';
+import { getComfyuiUrl } from './comfyuiSettings';
+import { isPaused } from './gpuPauseState';
 
 export interface EnqueueOptions {
   userId?: number;
@@ -56,6 +58,10 @@ export function setGpuBusyCheck(fn: () => boolean): void {
   gpuBusyElsewhere = fn;
 }
 
+
+/** Heavy jobs run on ComfyUI's machine, so they stay queued while it's paused. */
+const heavyPaused = () => isPaused(getComfyuiUrl());
+
 export function claimNext(): Job | null {
   return db.transaction((): Job | null => {
     // Check if any heavy job is running
@@ -66,7 +72,7 @@ export function claimNext(): Job | null {
 
     // Find the highest-priority queued job (light ones only while the GPU is busy elsewhere)
     const next = db.prepare(
-      `SELECT * FROM jobs WHERE status = 'queued' ${gpuBusyElsewhere() ? 'AND heavy = 0' : ''} ORDER BY priority DESC, id ASC LIMIT 1`
+      `SELECT * FROM jobs WHERE status = 'queued' ${gpuBusyElsewhere() || heavyPaused() ? 'AND heavy = 0' : ''} ORDER BY priority DESC, id ASC LIMIT 1`
     ).get() as Job | undefined;
     if (!next) return null;
 
@@ -130,13 +136,14 @@ export async function awaitJob(
   timeoutMs = 300_000,
   intervalMs = 1_000
 ): Promise<Job> {
-  const deadline = Date.now() + timeoutMs;
+  let deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const job = getJob(id);
     if (!job) throw new Error(`Job ${id} not found`);
     if (job.status === 'succeeded' || job.status === 'failed' || job.status === 'canceled') {
       return job;
     }
+    if (heavyPaused()) deadline += intervalMs; // time spent paused doesn't count
     await sleep(intervalMs);
   }
   throw new Error(`Job ${id} timed out after ${timeoutMs / 1000}s`);

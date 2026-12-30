@@ -5,12 +5,14 @@
 //    returns concrete issues so the worker can retry with a corrected prompt
 
 import { getOllamaUrl } from '../appSettings';
+import { gpuFetch, waitUntilResumed } from '../gpuPauseState';
 import { getActiveModel, getModelCapabilities } from '../chatModels';
 import type { MediaModel } from './catalog';
 
 const TIMEOUT = 180_000;
 
 async function pickModel(needVision: boolean): Promise<string> {
+  await waitUntilResumed(getOllamaUrl());
   const active = getActiveModel();
   if (!needVision) return active;
   const caps = await getModelCapabilities(active);
@@ -19,10 +21,9 @@ async function pickModel(needVision: boolean): Promise<string> {
 }
 
 async function chat(model: string, system: string, user: string, images?: string[], json = false): Promise<string> {
-  const r = await fetch(`${getOllamaUrl()}/api/chat`, {
+  const r = await gpuFetch(`${getOllamaUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(TIMEOUT),
     body: JSON.stringify({
       model,
       stream: false,
@@ -36,7 +37,7 @@ async function chat(model: string, system: string, user: string, images?: string
         { role: 'user', content: user, ...(images?.length ? { images } : {}) },
       ],
     }),
-  });
+  }, { timeoutMs: TIMEOUT });
   if (!r.ok) throw new Error(`Ollama ${r.status}: ${await r.text()}`);
   const data = (await r.json()) as { message?: { content?: string } };
   return (data.message?.content ?? '').trim();

@@ -113,13 +113,15 @@ export async function pollHistory(
   promptId: string,
   onProgress?: (p: number) => void,
   maxWaitMs = 300_000,
-  intervalMs = 2_000
+  intervalMs = 2_000,
+  signal?: AbortSignal
 ): Promise<ComfyOutputFile[]> {
   const deadline = Date.now() + maxWaitMs;
   let lastProgress = 0;
 
   while (Date.now() < deadline) {
-    const res = await fetch(`${getBaseUrl()}/history/${promptId}`);
+    signal?.throwIfAborted();
+    const res = await fetch(`${getBaseUrl()}/history/${promptId}`, { signal });
     if (!res.ok) {
       await sleep(intervalMs);
       continue;
@@ -192,6 +194,28 @@ export async function pollHistory(
   }
 
   throw new Error(`ComfyUI job ${promptId} timed out after ${maxWaitMs / 1000}s`);
+}
+
+/**
+ * Take one of our prompts out of ComfyUI, waiting or running. Leaves other prompts alone: older
+ * ComfyUI versions ignore `prompt_id` on /interrupt, so it's only sent while ours is the one running.
+ */
+export async function cancelPrompt(promptId: string): Promise<void> {
+  const post = (path: string, body: unknown) =>
+    fetch(`${getBaseUrl()}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+  try {
+    await post('/queue', { delete: [promptId] });
+    const r = await fetch(`${getBaseUrl()}/queue`, { signal: AbortSignal.timeout(5000) });
+    const q = (await r.json()) as { queue_running?: unknown[][] };
+    if (q.queue_running?.some((item) => item[1] === promptId)) await post('/interrupt', { prompt_id: promptId });
+  } catch {
+    // best-effort: ComfyUI may already be closed
+  }
 }
 
 // Fetch the binary content of an output file.

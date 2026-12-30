@@ -21,6 +21,7 @@ let render = false;
 prio.deps.now = () => now;
 prio.deps.heavyRenderRunning = () => render;
 prio.deps.gpuHeld = () => false;
+prio.deps.pause = () => null;
 prio.deps.sleep = async () => {
   now += 2000;
   await new Promise((r) => setImmediate(r));

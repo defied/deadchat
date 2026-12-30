@@ -1,5 +1,6 @@
 import { config } from '../config';
 import { getOllamaUrl } from './appSettings';
+import { gpuFetch } from './gpuPauseState';
 import type { OllamaChatRequest, OllamaChatResponse as OllamaApiResponse } from '../types/anthropic';
 
 export interface OllamaMessage {
@@ -64,6 +65,7 @@ function toChunk(parsed: OllamaChatResponse): ChatStreamChunk {
   };
 }
 
+/** Streams one reply. Pauses: wrap the whole stream in whenRunning() (see ws/chatHandler.ts). */
 export async function* chatStream(
   messages: OllamaMessage[],
   model?: string,
@@ -140,7 +142,7 @@ export async function chatSync(
   evalTokens: number;
   totalDuration: number;
 }> {
-  const response = await fetch(`${getOllamaUrl()}/api/chat`, {
+  const response = await gpuFetch(`${getOllamaUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -180,7 +182,7 @@ export async function generateImage(
 // Ollama request via anthropicToOllamaRequest (includes tools, keep_alive, etc.).
 export async function chatSyncRaw(req: OllamaChatRequest, signal?: AbortSignal): Promise<OllamaApiResponse> {
   const body = { ...req, stream: false };
-  const response = await fetch(`${getOllamaUrl()}/api/chat`, {
+  const response = await gpuFetch(`${getOllamaUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

@@ -27,6 +27,7 @@ import schedulesRoutes from './routes/schedules';
 import comfyuiRoutes from './routes/comfyui';
 import publicMediaRoutes from './routes/publicMedia';
 import socialOAuthRoutes from './routes/socialOAuth';
+import gpuPauseRoutes from './routes/gpuPause';
 import ufoRoutes from './routes/ufo';
 import mcpRoutes from './routes/mcp';
 
@@ -94,6 +95,7 @@ app.use('/api/ufo', requireTab('ufo'), ufoRoutes);
 app.use('/api/providers', providersRoutes);
 app.use('/api/schedules', schedulesRoutes);
 app.use('/api/comfyui', comfyuiRoutes);
+app.use('/api/gpu-pause', gpuPauseRoutes);
 
 // Health checks
 app.get('/api/health', (_req, res) => {

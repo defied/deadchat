@@ -4,6 +4,7 @@ import { authenticateWs, WsUser } from './auth';
 import { handleChatMessage, cancelGeneration } from './chatHandler';
 import { hasTab } from '../services/tabs';
 import { mustChangePassword } from '../middleware/auth';
+import { onPauseChange } from '../services/gpuPauseState';
 import { handleScreenplayMessage, leaveAll } from './screenplayRooms';
 
 export function createWebSocketServer(server: HttpServer): WebSocketServer {
@@ -81,7 +82,14 @@ export function createWebSocketServer(server: HttpServer): WebSocketServer {
       ws.ping();
     }
   }, 30_000);
-  wss.on('close', () => clearInterval(heartbeat));
+  // Every open page hears about a pause or resume at once.
+  const unsubscribe = onPauseChange(() => {
+    for (const ws of wss.clients) if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'gpu_pause' }));
+  });
+  wss.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
 
   console.log('[ws] WebSocket server attached at /ws');
   return wss;

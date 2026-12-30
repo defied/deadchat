@@ -1,4 +1,5 @@
 import { gpuPriority } from '../services/gpuPriority';
+import { GpuPausedError, whenRunning } from '../services/gpuPauseState';
 import { Router, Request, Response } from 'express';
 import { authenticateApiToken } from '../middleware/apiToken';
 import { routeApiRequest } from '../services/ollamaBackends';
@@ -89,11 +90,12 @@ router.post('/v1/messages', authenticateApiToken, gpuPriority, async (req: Reque
   const ollamaReq = anthropicToOllamaRequest(body, serverOptions);
   const knownTools = (body.tools ?? []).map((t) => t.name).filter((n): n is string => typeof n === 'string');
 
-  try {
+  const answer = async (signal: AbortSignal): Promise<void> => {
     const upstream = await fetch(`${route.url}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(ollamaReq),
+      signal,
     });
 
     if (!upstream.ok || !upstream.body) {
@@ -142,7 +144,7 @@ router.post('/v1/messages', authenticateApiToken, gpuPriority, async (req: Reque
           res.write(evt);
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
+        const msg = signal.reason instanceof GpuPausedError ? signal.reason.message : err instanceof Error ? err.message : String(err);
         if (!res.writableEnded) {
           res.write(
             `event: error\ndata: ${JSON.stringify(errorEnvelope('api_error', msg))}\n\n`
@@ -161,9 +163,17 @@ router.post('/v1/messages', authenticateApiToken, gpuPriority, async (req: Reque
     evalTokens = data.eval_count ?? 0;
     const out = ollamaToAnthropicResponse(data, model, body.stop_sequences, knownTools);
     res.status(200).json(out);
+  };
+
+  try {
+    // Paused machine: 503 "overloaded" so SDK clients back off and retry by themselves.
+    await whenRunning(route.url, answer, { whenPaused: 'throw' });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    if (!res.headersSent) {
+    if (err instanceof GpuPausedError && !res.headersSent) {
+      res.setHeader('Retry-After', '60');
+      res.status(503).json(errorEnvelope('overloaded_error', msg));
+    } else if (!res.headersSent) {
       res.status(502).json(errorEnvelope('api_error', `upstream Ollama unreachable: ${msg}`));
     } else if (!res.writableEnded) {
       res.end();

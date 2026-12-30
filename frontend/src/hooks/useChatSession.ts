@@ -113,6 +113,9 @@ export function useChatSession(
           );
           if (d.title) optsRef.current.onTitle?.(current, d.title as string);
           break;
+        case 'restart': // cut off by a pause: the reply starts over when the machine is resumed
+          setStream((s) => ({ ...s, active: true, thinking: '', text: '' }));
+          break;
         case 'thinking':
           setStream((s) => ({ ...s, active: true, thinking: s.thinking + (d.content as string) }));
           break;

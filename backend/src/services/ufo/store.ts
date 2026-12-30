@@ -4,7 +4,7 @@
 import fs from 'fs';
 import { q, one, vec, getSetting, setSetting } from './db';
 import { counts, recentFailures, enqueue, retryFailed, type Stage } from './tasks';
-import { embed } from './gateway';
+import { embed, GatewayError } from './gateway';
 import { similarity, type Features } from './trajectory';
 import { countArchives, pageImage, type Kind } from './files';
 import { ufoConfig } from './config';
@@ -133,6 +133,16 @@ export interface CaseQuery {
   offset?: number;
 }
 
+/** A search's embedding, or null while the GPU box is paused: the search then matches words instead. */
+async function queryVector(text: string): Promise<number[] | null> {
+  try {
+    return (await embed([text], true))[0];
+  } catch (e) {
+    if (e instanceof GatewayError && e.code === 'gpu_paused') return null;
+    throw e;
+  }
+}
+
 export async function searchCases(o: CaseQuery): Promise<{ total: number; cases: CaseSummary[] }> {
   const where: string[] = [];
   const params: unknown[] = [];
@@ -158,8 +168,8 @@ export async function searchCases(o: CaseQuery): Promise<{ total: number; cases:
   let score = 'NULL::float';
   const text = o.text?.trim();
   let vectorParam: string | null = null;
-  if (text && o.semantic) {
-    const [v] = await embed([text], true);
+  const v = text && o.semantic ? await queryVector(text) : null;
+  if (text && v) {
     const dim = v.length;
     where.push(`vector_dims(c.embedding) = ${dim}`);
     vectorParam = vec(v);
@@ -241,8 +251,8 @@ export interface PageHit {
 /** Search transcripts: keyword (Postgres full text) or meaning (page embeddings). */
 export async function searchPages(text: string, semantic: boolean, limit = 20): Promise<PageHit[]> {
   const n = Math.min(Math.max(limit, 1), 100);
-  if (semantic) {
-    const [v] = await embed([text], true);
+  const v = semantic ? await queryVector(text) : null;
+  if (v) {
     const dim = v.length;
     return q<PageHit>(
       `SELECT p.source_id::int, s.path AS source_path, p.page_no, left(p.text, 400) AS snippet,

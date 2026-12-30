@@ -19,6 +19,10 @@ let stageSince = 0;
 const STAGE_TURN_MS = 30 * 60_000;
 let trackerWarnedAt = 0;
 
+/** The GPU box is paused in DeadChat (Admin): when to look again. */
+let gpuPausedUntil = 0;
+const PAUSE_RECHECK_MS = 15_000;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function isPaused(): Promise<boolean> {
@@ -71,6 +75,12 @@ async function runOne(t: Task): Promise<void> {
     if (t.stage === 'track') await setSetting('tracker_down', null).catch(() => undefined);
     console.log(`[ufo] ${t.stage} ${t.ref_id} done in ${((Date.now() - started) / 1000).toFixed(1)} s`);
   } catch (e) {
+    if (e instanceof GatewayError && e.code === 'gpu_paused') {
+      if (Date.now() - gpuPausedUntil > PAUSE_RECHECK_MS) console.log(`[ufo] waiting: ${ufoConfig.backend || 'the GPU box'} is paused in DeadChat`);
+      gpuPausedUntil = Date.now() + PAUSE_RECHECK_MS;
+      await defer(t, 0).catch(() => undefined);
+      return;
+    }
     if (e instanceof GatewayError && e.retryable) {
       // The GPU box is offline, lacks a model, or the tracker isn't running: not this task's
       // fault. Wait (the tracker longer: it may not be installed yet) and re-check models.
@@ -95,6 +105,10 @@ async function loop(stages: Stage[], name: string): Promise<void> {
     try {
       if (await isPaused()) {
         await sleep(5000);
+        continue;
+      }
+      if (name === 'gpu' && Date.now() < gpuPausedUntil) {
+        await sleep(2000);
         continue;
       }
       // GPU stages only run once their models are on the pinned backend.

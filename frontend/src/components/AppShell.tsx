@@ -17,6 +17,8 @@ import {
   Skull, ScrollText, Stethoscope, Telescope } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { canUse, type TabId } from '../tabs';
+import { useGpuPauseEvents } from '../hooks/useGpuPause';
+import { PauseBanner } from './PauseBanner';
 import wsManager from '../api/ws';
 import client from '../api/client';
 
@@ -89,6 +91,8 @@ export function AppShell() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('dc.navCollapsed') === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  useGpuPauseEvents();
 
   // One WebSocket for the whole signed-in app (not per page).
   useEffect(() => {
@@ -185,6 +189,7 @@ export function AppShell() {
       <div className={`scrim${mobileOpen ? ' show' : ''}`} onClick={() => setMobileOpen(false)} />
 
       <main className="app-main">
+        <PauseBanner />
         <Outlet />
       </main>
     </div>

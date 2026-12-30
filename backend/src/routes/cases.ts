@@ -1,6 +1,7 @@
 // Medical cases: a profile, evidence of any kind (DICOM cine and stacks,
 // images, video, documents, data), AI notes and a presentation summary.
 
+import { holdWhilePaused } from '../middleware/holdWhilePaused';
 import { Router, Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import fs from 'fs';
@@ -324,7 +325,7 @@ router.delete('/:id/shares/:userId', viewer, (req, res) =>
   }),
 );
 
-router.post('/:id/summary', editor, (_req, res) =>
+router.post('/:id/summary', editor, holdWhilePaused, (_req, res) =>
   wrap(res, async () => {
     const c = theCase(res);
     const text = await summarizeCase(c, store.listItems(c.id));
@@ -437,7 +438,7 @@ router.get('/:id/items/:itemId/sampled-frames/:n', viewer, (req, res) => {
 
 // ── analysis ─────────────────────────────────────────────────────────────────
 
-router.post('/:id/items/:itemId/analysis/suggest', editor, (_req, res) =>
+router.post('/:id/items/:itemId/analysis/suggest', editor, holdWhilePaused, (_req, res) =>
   wrap(res, async () => {
     const s = await analysis.suggest(theItem(res), theCase(res));
     return { pipeline: s.pipeline, reasons: s.reasons, glance: s.glance ?? null, model: s.model ?? null };

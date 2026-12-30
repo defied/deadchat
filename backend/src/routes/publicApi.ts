@@ -16,6 +16,8 @@ import { hasModel } from '../services/ollamaBackendsCore';
 import { getModelCapabilities } from '../services/chatModels';
 import { openAiBackendModels, routeOpenAiModel } from '../services/openaiBackends';
 import { gpuPriority } from '../services/gpuPriority';
+import { gpuFetch, GpuPausedError, pauseFor, whenRunning } from '../services/gpuPauseState';
+import { sendPaused } from '../middleware/holdWhilePaused';
 
 const router = Router();
 const auth = authenticateApiToken;
@@ -138,14 +140,32 @@ function whileConnected(res: Response): AbortSignal {
   return ac.signal;
 }
 
+/**
+ * The machine is paused (Admin). API clients get a 503 they can retry rather than a connection held
+ * open for as long as the pause lasts. A reply already streaming ends with an error event.
+ */
+function pausedReply(err: unknown, res: Response): boolean {
+  if (!(err instanceof GpuPausedError)) return false;
+  if (!res.headersSent) {
+    sendPaused(res, err);
+  } else {
+    const line = JSON.stringify({ error: err.message, code: err.code });
+    const sse = String(res.getHeader('Content-Type') ?? '').includes('event-stream');
+    if (!res.writableEnded) res.end(sse ? `data: ${line}\n\n` : `${line}\n`);
+  }
+  return true;
+}
+
 async function proxyJson(
   upstreamPath: string,
   method: 'GET' | 'POST' | 'DELETE',
   body: unknown,
-  res: Response
+  res: Response,
+  usesModel = false
 ): Promise<void> {
   try {
-    const resp = await fetch(`${getOllamaUrl()}${upstreamPath}`, {
+    const send = usesModel ? (url: string, init: RequestInit) => gpuFetch(url, init, { whenPaused: 'throw' }) : fetch;
+    const resp = await send(`${getOllamaUrl()}${upstreamPath}`, {
       method,
       signal: whileConnected(res),
       headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -157,6 +177,7 @@ async function proxyJson(
     if (ct) res.setHeader('Content-Type', ct);
     res.send(text);
   } catch (err) {
+    if (pausedReply(err, res)) return;
     const msg = err instanceof Error ? err.message : String(err);
     res.status(502).json({ error: `Upstream Ollama unreachable: ${msg}` });
   }
@@ -174,10 +195,10 @@ async function proxyStream(
   let evalTokens = 0;
   let model = '';
 
-  try {
+  const stream = async (signal: AbortSignal): Promise<void> => {
     const upstream = await fetch(`${getOllamaUrl()}${upstreamPath}`, {
       method: 'POST',
-      signal: whileConnected(res),
+      signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
@@ -236,8 +257,14 @@ async function proxyStream(
       }
     }
     res.end();
+  };
+
+  try {
+    await whenRunning(getOllamaUrl(), stream, { signal: whileConnected(res), whenPaused: 'throw' });
   } catch (err) {
-    if (!res.headersSent) {
+    if (pausedReply(err, res)) {
+      // answered
+    } else if (!res.headersSent) {
       const msg = err instanceof Error ? err.message : String(err);
       res.status(502).json({ error: `Upstream Ollama unreachable: ${msg}` });
     } else {
@@ -344,11 +371,11 @@ router.post('/api/generate', auth, gpuPriority, byModelWithFallback, (req, res) 
 });
 
 router.post('/api/embeddings', auth, gpuPriority, byModel, (req, res) => {
-  proxyJson('/api/embeddings', 'POST', req.body, res);
+  proxyJson('/api/embeddings', 'POST', req.body, res, true);
 });
 
 router.post('/api/embed', auth, gpuPriority, byModel, (req, res) => {
-  proxyJson('/api/embed', 'POST', req.body, res);
+  proxyJson('/api/embed', 'POST', req.body, res, true);
 });
 
 // ========== OpenAI-compatible upstreams (LM Studio etc.) ==========
@@ -363,14 +390,16 @@ function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions' | '/
     const route = routeOpenAiModel(typeof req.body?.model === 'string' ? req.body.model : null);
     if (!route) { next(); return; }
     const started = Date.now();
+    const paused = pauseFor(route.baseUrl);
+    if (paused) { sendPaused(res, new GpuPausedError(paused.id)); return; }
     // Same context window as on Ollama: LM Studio sets it at load time, not per request.
     try { await ensureLoaded(route.id, route.baseUrl, route.model); } catch { /* request still goes through */ }
     let promptTokens = 0;
     let evalTokens = 0;
-    try {
+    const stream = async (signal: AbortSignal): Promise<void> => {
       const upstream = await fetch(`${route.baseUrl}${upstreamPath}`, {
         method: 'POST',
-        signal: whileConnected(res),
+        signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...req.body, model: route.model }),
       });
@@ -395,8 +424,13 @@ function toOpenAiBackend(upstreamPath: '/chat/completions' | '/completions' | '/
       res.end();
       const m = tail.match(/"prompt_tokens"\s*:\s*(\d+)[\s\S]*?"completion_tokens"\s*:\s*(\d+)/);
       if (m) { promptTokens = Number(m[1]); evalTokens = Number(m[2]); }
+    };
+    try {
+      await whenRunning(route.baseUrl, stream, { signal: whileConnected(res), whenPaused: 'throw' });
     } catch (err) {
-      if (!res.headersSent) {
+      if (pausedReply(err, res)) {
+        // answered
+      } else if (!res.headersSent) {
         const msg = err instanceof Error ? err.message : String(err);
         res.status(502).json({ error: `Upstream ${route.id} unreachable: ${msg}` });
       } else {
@@ -457,7 +491,7 @@ router.post('/v1/completions', auth, gpuPriority, toOpenAiBackend('/completions'
 });
 
 router.post('/v1/embeddings', auth, gpuPriority, toOpenAiBackend('/embeddings'), byModel, (req, res) => {
-  proxyJson('/v1/embeddings', 'POST', req.body, res);
+  proxyJson('/v1/embeddings', 'POST', req.body, res, true);
 });
 
 // ========== Admin (API token + admin role) ==========

@@ -1,6 +1,7 @@
 // /api/influencers — Social Media tab: influencer projects, the creation
 // wizard, platform connections and the post review queue.
 
+import { holdWhilePaused } from '../middleware/holdWhilePaused';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/auth';
 import { adminOnly } from '../middleware/adminOnly';
@@ -229,9 +230,9 @@ router.delete('/:id', owned, (_req, res) => {
 
 // ── wizard: persona & look ─────────────────────────────────────────────────
 
-router.post('/:id/suggest', owned, (req, res) => wrap(res, () => suggestPersona(inf(res), String(req.body?.brief ?? '').slice(0, 1000))));
+router.post('/:id/suggest', owned, holdWhilePaused, (req, res) => wrap(res, () => suggestPersona(inf(res), String(req.body?.brief ?? '').slice(0, 1000))));
 
-router.post('/:id/look/refine', owned, (req, res) =>
+router.post('/:id/look/refine', owned, holdWhilePaused, (req, res) =>
   wrap(res, async () => {
     const feedback = String(req.body?.feedback ?? '').trim();
     if (!feedback) throw new Error('Say what to change');
@@ -253,7 +254,7 @@ router.post('/:id/look/generate', owned, (req, res) =>
   }),
 );
 
-router.post('/:id/portfolio/generate', owned, (req, res) =>
+router.post('/:id/portfolio/generate', owned, holdWhilePaused, (req, res) =>
   wrap(res, async () => {
     const i = inf(res);
     requirePersona(i);
@@ -421,7 +422,8 @@ function ownedPost(i: Influencer, pid: number): store.Post {
   return p;
 }
 
-router.patch('/:id/posts/:pid', owned, (req, res) =>
+// Only visual posts need the model here (policy review).
+router.patch('/:id/posts/:pid', owned, (req, res, next) => (inf(res).kind === 'text' ? next() : holdWhilePaused(req, res, next)), (req, res) =>
   wrap(res, async () => {
     const i = inf(res);
     const post = ownedPost(i, Number(req.params.pid));

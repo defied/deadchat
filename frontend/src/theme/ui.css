@@ -724,3 +724,52 @@ code.inline {
 .pw-card p { margin: 0; color: var(--color-text-secondary); font-size: 14px; }
 .pw-card .pw-form { max-width: none; }
 .pw-signout { align-self: flex-start; display: inline-flex; gap: 6px; align-items: center; }
+
+/* ── Pausing a machine (Admin → Pause PC / Pause Mac) ── */
+.pause-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 7px 16px;
+  font-size: 13px;
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.25);
+  color: #fcd34d;
+}
+.pause-banner > span { flex: 1 1 240px; }
+.gpu-pause { margin-bottom: 18px; }
+.gpu-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; margin-bottom: 8px; }
+.gpu-card {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 14px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+}
+.gpu-card.paused { border-color: rgba(245, 158, 11, 0.5); }
+.gpu-pause-btn {
+  flex: 0 0 132px;
+  min-height: 96px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #18181b;
+  background: var(--color-warning);
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.gpu-card.paused .gpu-pause-btn { background: var(--color-success); }
+.gpu-pause-btn:hover:not(:disabled) { filter: brightness(1.1); }
+.gpu-pause-btn:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+.gpu-pause-btn:disabled { opacity: 0.6; cursor: default; }
+.gpu-card-info { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: 12px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.gpu-card-info strong { color: var(--color-text); font-size: 14px; }

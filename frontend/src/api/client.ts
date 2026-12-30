@@ -61,6 +61,26 @@ export function refreshAccessToken(staleAccess: string | null): Promise<string> 
   return inflight;
 }
 
+/**
+ * The machine a request needs is paused (Admin). The server turned it away before doing anything,
+ * so wait for the resume and send it again: the page just sees a slow request.
+ */
+const PAUSE_POLL_MS = 4000;
+async function untilResumed(endpoint: string, signal?: { aborted?: boolean }): Promise<void> {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, PAUSE_POLL_MS));
+    if (signal?.aborted) return;
+    try {
+      const { data } = await client.get<{ endpoints: Array<{ paused: boolean; label: string }> }>('/api/gpu-pause');
+      if (!data.endpoints.some((e) => e.paused && e.label === endpoint)) return;
+    } catch (err) {
+      // Signed out: stop. Anything else (server restarting, laptop waking up): keep waiting.
+      const status = (err as { response?: { status?: number } }).response?.status;
+      if (status === 401 || status === 403 || !localStorage.getItem('accessToken')) throw err;
+    }
+  }
+}
+
 client.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -86,6 +106,11 @@ client.interceptors.response.use(
         }
         return Promise.reject(refreshError);
       }
+    }
+
+    if (error.response?.status === 503 && error.response.data?.code === 'gpu_paused' && originalRequest) {
+      await untilResumed(error.response.data.endpoint, originalRequest.signal);
+      return client(originalRequest);
     }
 
     return Promise.reject(error);

@@ -6,6 +6,9 @@
 import type { Request, Response, NextFunction } from 'express';
 import db from '../db/connection';
 import { gpuHeld } from './screenplay/gpuGate';
+import { defaultBackendUrl, getBackend } from './ollamaBackends';
+import { GpuPausedError, pauseFor, type PauseRecord } from './gpuPauseState';
+import { sendPaused } from '../middleware/holdWhilePaused';
 
 const QUIET_MS = parseInt(process.env.BATCH_QUIET_MS || '20000');
 
@@ -29,6 +32,9 @@ export const deps = {
     return !!row;
   },
   gpuHeld,
+  /** The pause on the machine a request is for, if any. */
+  pause: (req: Request): PauseRecord | null =>
+    pauseFor(getBackend(String(req.headers['x-deadchat-backend'] ?? '').trim())?.url ?? defaultBackendUrl()),
   now: () => Date.now(),
   sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)),
 };
@@ -58,6 +64,14 @@ export async function gpuPriority(req: Request, res: Response, next: NextFunctio
     return;
   }
   // res 'close' (not req's, which fires once the body is read) means the client went away.
+  // A paused machine is refused straight away (the client waits and retries) rather than queued:
+  // a pause can outlast the request's own time limit.
+  const refusePaused = (): boolean => {
+    const p = deps.pause(req);
+    if (p) sendPaused(res, new GpuPausedError(p.id));
+    return !!p;
+  };
+  if (refusePaused()) return;
   let gone = false;
   res.on('close', () => {
     gone = true;
@@ -69,6 +83,7 @@ export async function gpuPriority(req: Request, res: Response, next: NextFunctio
     while (why && !gone) {
       if (waited % 30 === 0) console.log(`[gpu-priority] batch request waiting: ${why}`);
       await deps.sleep(2000);
+      if (!gone && refusePaused()) return;
       waited++;
       why = batchBlockedBy();
     }

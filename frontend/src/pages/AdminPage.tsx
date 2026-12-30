@@ -10,6 +10,7 @@ import { ModelPricingPanel } from '../components/admin/ModelPricingPanel';
 import { LiveStatsPanel } from '../components/admin/LiveStatsPanel';
 import { ComfyUIStatsPanel } from '../components/admin/ComfyUIStatsPanel';
 import { AgentsPanel } from '../components/admin/AgentsPanel';
+import { GpuPausePanel } from '../components/admin/GpuPausePanel';
 import { MediaPanel } from '../components/admin/MediaPanel';
 import type { User } from '../api/auth';
 import type { UsageSummary } from '../api/users';
@@ -161,6 +162,8 @@ export function AdminPage() {
           )
         }
       />
+
+      <GpuPausePanel />
 
       <RouteTabs tabs={TABS.map((t) => ({ to: `/admin/${t.id}`, label: t.label, icon: t.icon }))} />
 

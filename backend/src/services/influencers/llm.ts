@@ -2,6 +2,7 @@
 // pipelines (persona ideas, captions, claim extraction, fact-check verdicts).
 
 import { getOllamaUrl } from '../appSettings';
+import { gpuFetch } from '../gpuPauseState';
 import { getActiveModel } from '../chatModels';
 
 const TIMEOUT_MS = 240_000;
@@ -14,10 +15,9 @@ export interface LlmOptions {
 
 /** Ask the model for a JSON object. Throws if the reply isn't valid JSON. */
 export async function llmJson<T>(system: string, user: string, opts: LlmOptions = {}): Promise<T> {
-  const r = await fetch(`${getOllamaUrl()}/api/chat`, {
+  const r = await gpuFetch(`${getOllamaUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
     body: JSON.stringify({
       model: opts.model || getActiveModel(),
       stream: false,
@@ -31,7 +31,7 @@ export async function llmJson<T>(system: string, user: string, opts: LlmOptions 
         { role: 'user', content: user, ...(opts.images?.length ? { images: opts.images } : {}) },
       ],
     }),
-  });
+  }, { timeoutMs: TIMEOUT_MS });
   if (!r.ok) throw new Error(`Ollama ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const data = (await r.json()) as { message?: { content?: string } };
   const content = data.message?.content ?? '';

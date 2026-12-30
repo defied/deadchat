@@ -8,6 +8,7 @@
 import fs from 'fs';
 import db from '../../db/connection';
 import { config } from '../../config';
+import { gpuFetch } from '../gpuPauseState';
 
 const KEY = 'med_service_url';
 
@@ -85,11 +86,12 @@ export async function analyze(
   const form = new FormData();
   form.append('meta', JSON.stringify(meta));
   framePaths.forEach((p, i) => form.append('frames', new Blob([fs.readFileSync(p)], { type: 'image/jpeg' }), `${String(i).padStart(5, '0')}.jpg`));
-  const r = await fetch(`${medServiceUrl()}/v1/analyze/${encodeURIComponent(model)}`, {
+  const r = await gpuFetch(`${medServiceUrl()}/v1/analyze/${encodeURIComponent(model)}`, {
     method: 'POST',
     body: form,
-    signal: signal ?? AbortSignal.timeout(30 * 60_000),
-  });
+    signal,
+    // The service can't stop a run part-way, so cutting the request off wouldn't free the GPU sooner.
+  }, { timeoutMs: 30 * 60_000, uninterruptible: 'A medical model is finishing its run' });
   if (!r.ok) throw new Error(`${model}: ${r.status} ${(await r.text()).slice(0, 400)}`);
   const d = (await r.json()) as SpecialistResult;
   return { model: d.model ?? model, version: d.version, durationS: Number(d.durationS) || 0, findings: Array.isArray(d.findings) ? d.findings : [], warnings: d.warnings };

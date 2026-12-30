@@ -11,6 +11,7 @@ import { resolveChatBackend, runWithBackendUrl } from '../services/ollamaBackend
 import { routeOpenAiModel } from '../services/openaiBackends';
 import { ensureLoaded, lmStudioModelInfo } from '../services/lmstudio';
 import { openAiChatStream } from '../services/openaiChat';
+import { waitUntilResumed, whenRunning } from '../services/gpuPauseState';
 import type { ChatStreamChunk } from '../services/ollama';
 import {
   normalizeAttachments,
@@ -42,6 +43,8 @@ type Outgoing =
       /** Set when the chat's backend was down and `backend` stood in for it. */
       switchedFrom?: string;
     }
+  /** The machine was paused mid-reply: drop what was shown, the reply starts over on resume. */
+  | { type: 'restart'; sessionId: number }
   | { type: 'thinking'; sessionId: number; content: string }
   | { type: 'token'; sessionId: number; content: string }
   | { type: 'tool_call'; sessionId: number; step: number; toolName: string; toolCallId: string; toolInput: unknown }
@@ -125,11 +128,13 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
       const history = db.prepare(
         'SELECT role, content, attachments FROM messages WHERE session_id = ? ORDER BY id ASC'
       ).all(sessionId) as HistoryRow[];
-      const state = await ensureLoaded(lm.id, lm.baseUrl, lm.model);
-      if (state === 'failed') console.warn(`[chat] session ${sessionId}: ${lm.id} could not load ${lm.model} at full context`);
       const vision = !!lmStudioModelInfo(lm.id, lm.model)?.capabilities?.vision;
-      await runStreaming(ws, user, session, lm.model, history, vision, controller.signal,
-        (msgs, opts) => openAiChatStream(lm.baseUrl, lm.model, msgs, opts));
+      await runStreaming(ws, user, session, lm.model, history, vision, controller.signal, lm.baseUrl,
+        async function* (msgs, opts) {
+          const state = await ensureLoaded(lm.id, lm.baseUrl, lm.model);
+          if (state === 'failed') console.warn(`[chat] session ${sessionId}: ${lm.id} could not load ${lm.model} at full context`);
+          yield* openAiChatStream(lm.baseUrl, lm.model, msgs, opts);
+        });
       return;
     }
 
@@ -154,6 +159,8 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
       'SELECT role, content, attachments FROM messages WHERE session_id = ? ORDER BY id ASC'
     ).all(sessionId) as HistoryRow[];
 
+    // Paused machine: the message is saved and answered once it's resumed.
+    await waitUntilResumed(target.url, controller.signal);
     await runWithBackendUrl(target.url, async () => {
       const capabilities = await getModelCapabilities(model);
       const vision = capabilities.includes('vision');
@@ -161,10 +168,15 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
       if (session.agent_agentic) {
         await runAgentic(ws, user, session, model, history, controller.signal);
       } else {
-        await runStreaming(ws, user, session, model, history, vision, controller.signal);
+        await runStreaming(ws, user, session, model, history, vision, controller.signal, target.url);
       }
     });
   } catch (err: any) {
+    if (controller.signal.aborted) {
+      // Stopped while waiting for a paused machine.
+      send(ws, { type: 'done', sessionId, messageId: null, cancelled: true });
+      return;
+    }
     console.error(`[chat] session ${sessionId} failed:`, err?.message);
     send(ws, { type: 'error', sessionId, message: err?.message || 'Generation failed' });
   } finally {
@@ -181,6 +193,7 @@ async function runStreaming(
   history: HistoryRow[],
   vision: boolean,
   signal: AbortSignal,
+  url: string,
   stream: (
     messages: OllamaMessage[],
     opts: { options?: Record<string, unknown>; signal?: AbortSignal },
@@ -201,7 +214,7 @@ async function runStreaming(
     }
   }
 
-  const startTime = Date.now();
+  let startTime = Date.now();
   let firstTokenAt: number | undefined;
   let fullResponse = '';
   let thinking = '';
@@ -211,8 +224,9 @@ async function runStreaming(
   let totals: { total?: number; load?: number; promptEval?: number; evalDur?: number } = {};
   let cancelled = false;
 
-  try {
-    for await (const chunk of stream(ollamaMessages, { options: getChatOptions(model), signal })) {
+  const reply = async (attempt: AbortSignal): Promise<void> => {
+    startTime = Date.now();
+    for await (const chunk of stream(ollamaMessages, { options: getChatOptions(model), signal: attempt })) {
       if (!firstTokenAt && (chunk.content || chunk.thinking)) firstTokenAt = Date.now();
       if (chunk.thinking) {
         thinking += chunk.thinking;
@@ -234,6 +248,18 @@ async function runStreaming(
         };
       }
     }
+  };
+
+  try {
+    await whenRunning(url, reply, {
+      signal,
+      onInterrupted: () => {
+        fullResponse = '';
+        thinking = '';
+        firstTokenAt = undefined;
+        send(ws, { type: 'restart', sessionId });
+      },
+    });
   } catch (err: any) {
     if (signal.aborted) {
       cancelled = true;
