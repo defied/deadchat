@@ -72,7 +72,8 @@ export function MessageView({ message }: { message: ChatMessage }) {
   );
 }
 
-export function StreamingMessage({ stream }: { stream: StreamState }) {
+/** `pausedOn`: the machine this reply is waiting for, while it's paused. */
+export function StreamingMessage({ stream, pausedOn }: { stream: StreamState; pausedOn?: string }) {
   const waiting = !stream.text && !stream.thinking && stream.toolCalls.length === 0;
   return (
     <div className="msg msg-assistant">
@@ -88,7 +89,8 @@ export function StreamingMessage({ stream }: { stream: StreamState }) {
             ))}
           </div>
         )}
-        {waiting && (
+        {pausedOn && <div className="composer-hint">{pausedOn} is paused. The reply comes when it's resumed.</div>}
+        {waiting && !pausedOn && (
           <div className="typing" aria-label="Waiting for the model">
             <span />
             <span />

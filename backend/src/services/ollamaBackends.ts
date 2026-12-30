@@ -18,6 +18,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import db from '../db/connection';
 import { config } from '../config';
+import { isPaused } from './gpuPauseState';
 
 import {
   applyProbe,
@@ -98,12 +99,20 @@ export function primaryDefaultUrl(): string {
   return defs[0].url;
 }
 
+/**
+ * A paused backend counts as available even if Ollama was closed there: its work waits for it
+ * rather than moving to another machine.
+ */
+function isAvailable(d: BackendDef, i: number): boolean {
+  return health.get(d.id)!.healthy !== false || isPaused(urlOf(d, i));
+}
+
 function candidates(): BackendCandidate[] {
-  return defs.map((d) => {
+  return defs.map((d, i) => {
     const h = health.get(d.id)!;
     return {
       id: d.id,
-      available: h.healthy !== false,
+      available: isAvailable(d, i),
       models: h.models,
       defaultModel: getBackendDefaultModel(d.id),
     };
@@ -117,7 +126,7 @@ export function listBackends() {
       id: d.id,
       url: urlOf(d, i),
       primary: i === 0,
-      available: h.healthy !== false,
+      available: isAvailable(d, i),
       healthy: h.healthy,
       defaultModel: getBackendDefaultModel(d.id),
       models: h.models,
@@ -165,7 +174,7 @@ export function routeApiRequest(model: string | null, allowFallback: boolean): M
 export function defaultBackendUrl(): string {
   // Same rule as pickBackend(…, null, null) without reading default models:
   // backends are in priority order, so the first available one wins.
-  const i = defs.findIndex((d) => health.get(d.id)!.healthy !== false);
+  const i = defs.findIndex(isAvailable);
   const idx = i < 0 ? 0 : i;
   return urlOf(defs[idx], idx);
 }

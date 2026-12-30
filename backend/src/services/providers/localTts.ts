@@ -1,6 +1,7 @@
 import type { MediaProvider, GenerateRequest, GenerateResult } from './types';
 import type { MediaCapability } from '../../types/models';
 import { getTtsUrl } from '../ttsSettings';
+import { gpuFetch } from '../gpuPauseState';
 
 // Calls the local XTTS-v2 sidecar (tts-service/) for zero-shot voice cloning.
 // Hand-rolled multipart client rather than GenericHttpProvider - that class is
@@ -47,13 +48,15 @@ export class LocalTtsProvider implements MediaProvider {
     form.append('text', req.prompt);
     form.append('language', req.extra?.LANGUAGE ?? 'en');
 
-    const res = await fetch(`${this.url()}/clone`, {
+    const res = await gpuFetch(`${this.url()}/clone`, {
       method: 'POST',
       body: form,
+    }, {
       // Model load + synth can take a while, especially cold (model download
       // on first-ever call). No per-attempt retry here - the job queue's own
       // failure handling covers that.
-      signal: AbortSignal.timeout(180_000),
+      timeoutMs: 180_000,
+      uninterruptible: 'The speech model is finishing a line',
     });
 
     if (!res.ok) {

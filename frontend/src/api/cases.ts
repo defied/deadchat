@@ -223,7 +223,7 @@ export async function analysisOptions(): Promise<AnalysisOptions> {
 }
 
 export async function suggestAnalysis(id: number, itemId: number): Promise<{ pipeline: PipelineId; reasons: string[] }> {
-  const { data } = await client.post<{ pipeline: PipelineId; reasons: string[] }>(`/api/cases/${id}/items/${itemId}/analysis/suggest`, {}, { timeout: 180_000 });
+  const { data } = await client.post<{ pipeline: PipelineId; reasons: string[] }>(`/api/cases/${id}/items/${itemId}/analysis/suggest`, {}, { timeout: 0 });
   return data;
 }
 
@@ -320,7 +320,7 @@ export async function deleteCase(id: number): Promise<void> {
 }
 
 export async function draftSummary(id: number): Promise<CaseDetail> {
-  const { data } = await client.post<CaseDetail>(`/api/cases/${id}/summary`, {}, { timeout: 300_000 });
+  const { data } = await client.post<CaseDetail>(`/api/cases/${id}/summary`, {}, { timeout: 0 });
   return data;
 }
 

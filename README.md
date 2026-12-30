@@ -100,6 +100,18 @@ Set `OLLAMA_BACKENDS` to list several Ollama servers, e.g.
 
 Use IP addresses rather than `.local` names: pods can't resolve mDNS. A Mac's Ollama must listen on the network (`launchctl setenv OLLAMA_HOST 0.0.0.0`, then restart Ollama).
 
+### Pausing a machine
+
+**Admin → Pause PC / Pause Mac** (top of every Admin tab) frees a machine's GPU for other work. Services are grouped by host, so pausing the PC covers its Ollama, LM Studio, ComfyUI, speech and medical models.
+
+- **On pause:** running replies and local renders are cut off, every model is unloaded, and the card shows what's still loaded and the GPU memory in use. Work that can't be stopped part-way (a hosted render you're billed for, a speech line, a medical model run) finishes first. The pause survives restarts and deploys.
+- **While paused:** nothing fails. Chats, renders and background work wait, and a banner on every page says so. Work stays with its machine: it doesn't move to the other one, but you can pick the other backend for a chat. UFO meaning-based searches match words instead.
+- **On resume:** everything carries on by itself. Replies and renders that were cut off start over.
+- **API clients** get `503` with `code: "gpu_paused"` and `Retry-After` (`overloaded_error` on `/v1/messages`) instead of a held connection.
+- It only covers DeadChat: a program that talks to Ollama on that machine directly can still load a model.
+
+In code, anything that uses a model goes through `gpuFetch()` or `whenRunning()` in `backend/src/services/gpuPauseState.ts`.
+
 ## Social Media (AI influencers)
 
 The **Social Media** tab creates AI influencer projects with a step-by-step wizard:

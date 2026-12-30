@@ -10,6 +10,7 @@
  *   Unloading only frees memory; Ollama loads the model again on its next request.
  */
 import { config } from '../config';
+import { isPaused, whenRunning } from './gpuPauseState';
 import { getModelSettings } from './modelSettings';
 import { listBackends } from './ollamaBackends';
 import { listOpenAiBackends } from './openaiBackends';
@@ -60,6 +61,21 @@ async function listNative(id: string, baseUrl: string): Promise<LmModel[] | null
     native.set(id, { isLmStudio: prev?.isLmStudio ?? false, models: prev?.models ?? [], at: Date.now(), lastAction: prev?.lastAction ?? null });
     return null;
   }
+}
+
+/** Loaded instances, or null when this isn't LM Studio or it can't be reached. */
+export async function loadedInstances(id: string, baseUrl: string): Promise<Array<{ model: string; instance: string }> | null> {
+  const models = await listNative(id, baseUrl);
+  return models && models.flatMap((m) => (m.loaded_instances || []).map((i) => ({ model: m.key, instance: i.id })));
+}
+
+/** Unload everything LM Studio has in memory (its machine is being paused). */
+export async function unloadAll(id: string, baseUrl: string): Promise<void> {
+  for (const { instance } of (await loadedInstances(id, baseUrl)) ?? []) {
+    await post(`${nativeRoot(baseUrl)}/api/v1/models/unload`, { instance_id: instance }, 30_000);
+    note(id, `unloaded ${instance} (paused)`);
+  }
+  await listNative(id, baseUrl); // so ensureLoaded doesn't trust the old listing after a resume
 }
 
 async function post(url: string, body: unknown, ms: number): Promise<{ ok: boolean; status: number; text: string }> {
@@ -118,6 +134,7 @@ async function doEnsure(id: string, baseUrl: string, model: string, context: num
     // Most likely the GPU is full. Make room from Ollama models on the same machine and retry.
     const loaded = await ollamaOnSameHost(baseUrl);
     for (const name of evictionOrder(loaded, keepOllama)) {
+      if (isPaused(baseUrl)) break;
       const url = loaded.find((m) => m.name === name)!.url;
       await post(`${url}/api/generate`, { model: name, keep_alive: 0 }, 60_000);
       note(id, `unloaded Ollama ${name} to make room for ${plan.key}`);
@@ -155,14 +172,14 @@ export function ensureLoaded(id: string, baseUrl: string, model: string): Promis
   if ((backoff.get(key) ?? 0) > Date.now()) return Promise.resolve('short');
   const running = locks.get(key);
   if (running) return running as Promise<string>;
-  const p = doEnsure(id, baseUrl, model, context).finally(() => locks.delete(key));
+  const p = whenRunning(baseUrl, () => doEnsure(id, baseUrl, model, context), { uninterruptible: 'LM Studio is loading a model' }).finally(() => locks.delete(key));
   locks.set(key, p);
   return p;
 }
 
 async function pinTick(): Promise<void> {
   for (const b of listOpenAiBackends()) {
-    if (!b.available) continue;
+    if (!b.available || isPaused(b.url)) continue; // pins load again after a resume
     await listNative(b.id, b.url);
     for (const pin of pins) {
       try {

@@ -2,6 +2,7 @@
 // example frames, music cues, character photos and reference images DeadChat
 // keeps in step with it.
 
+import { holdWhilePaused } from '../middleware/holdWhilePaused';
 import { Router, Request, Response, NextFunction } from 'express';
 import { authenticate } from '../middleware/auth';
 import { ELEMENT_TYPES, TAG_CATEGORIES, emptyDoc, type Character, type Pitch, type Production, type Reel, type ReelItem, type SceneTag, type Screenplay, type ScreenplayDoc, type ScreenplayMedia, type ShotSwap } from '../services/screenplay/types';
@@ -516,7 +517,7 @@ router.post('/:id/characters/:cid/refs', owned, (req, res) =>
   }),
 );
 
-router.post('/:id/characters/:cid/casting', owned, (req, res) =>
+router.post('/:id/characters/:cid/casting', owned, holdWhilePaused, (req, res) =>
   wrap(res, async () => {
     const c = characterOf(sp(res), String(req.params.cid));
     if (!c.name.trim()) throw new Error('Name the character first');
@@ -525,7 +526,7 @@ router.post('/:id/characters/:cid/casting', owned, (req, res) =>
   }),
 );
 
-router.post('/:id/characters/:cid/refine', owned, (req, res) =>
+router.post('/:id/characters/:cid/refine', owned, holdWhilePaused, (req, res) =>
   wrap(res, async () => {
     const c = characterOf(sp(res), String(req.params.cid));
     const notes = (str(req.body?.notes, 3000) ?? '').trim();

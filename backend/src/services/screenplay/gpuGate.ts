@@ -6,6 +6,7 @@
 
 import db from '../../db/connection';
 import { getOllamaUrl } from '../appSettings';
+import { pauseFor, waitUntilResumed } from '../gpuPauseState';
 
 let held = 0;
 
@@ -42,6 +43,12 @@ const same = (a: string, b: string) => a === b || a.replace(/:latest$/, '') === 
  * render is using the GPU. `onWait` hears why it's waiting.
  */
 export async function withGpu<T>(model: string, fn: () => Promise<T>, onWait?: (why: string) => void): Promise<T> {
+  const pause = pauseFor(getOllamaUrl());
+  if (pause) {
+    onWait?.(`On hold: ${pause.id} is paused. This continues when it's resumed.`);
+    await waitUntilResumed(getOllamaUrl());
+    onWait?.(`${pause.id} is back. Loading ${model}…`);
+  }
   for (let waited = 0; ; waited++) {
     const loaded = (await deps.loaded()).some((m) => m && same(m, model));
     const { running, queued } = deps.renders();

@@ -7,6 +7,7 @@ import type { Attachment, ChatModel, ChatSession } from '../api/chat';
 import * as agentsApi from '../api/agents';
 import type { AgentSelection } from '../api/agents';
 import wsManager, { type WSStatus } from '../api/ws';
+import { useGpuEndpoints } from '../hooks/useGpuPause';
 import { useChatSession } from '../hooks/useChatSession';
 import { ChatSidebar } from '../components/chat/ChatSidebar';
 import { Composer } from '../components/chat/Composer';
@@ -104,6 +105,10 @@ export function ChatPage() {
     const el = scrollRef.current;
     if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
   }, [chat.messages, chat.stream]);
+
+  // The machine answering this chat, while it's paused: messages wait for it.
+  const replyBackend = chat.stream.backend ?? effectiveBackend;
+  const pausedOn = useGpuEndpoints().data?.find((e) => e.paused && replyBackend && e.backends.includes(replyBackend))?.label;
 
   const effectiveModelName = session?.model || chat.stream.model || defaultModel;
   const effectiveModel = models.find((m) => m.name === effectiveModelName);
@@ -286,6 +291,13 @@ export function ChatPage() {
           <div style={{ padding: '10px 20px 0' }}>
             <Alert kind="warn">No Ollama server is reachable, so replies will fail until one is back.</Alert>
           </div>
+        ) : pausedOn ? (
+          <div style={{ padding: '10px 20px 0' }}>
+            <Alert kind="warn">
+              {pausedOn} is paused. Messages you send here are answered when it's resumed
+              {showBackendPicker ? ', or pick another backend above to chat now' : ''}.
+            </Alert>
+          </div>
         ) : modelsQ.data && !modelsQ.data.reachable ? (
           <div style={{ padding: '10px 20px 0' }}>
             <Alert kind="warn">The Ollama server is unreachable, so replies will fail until it is back.</Alert>
@@ -377,10 +389,10 @@ export function ChatPage() {
                 {chat.messages.map((m) => (
                   <MessageView key={m.id} message={m} />
                 ))}
-                {chat.stream.active && <StreamingMessage stream={chat.stream} />}
+                {chat.stream.active && <StreamingMessage stream={chat.stream} pausedOn={pausedOn} />}
                 {!chat.stream.active && chat.busy && (
                   <div className="composer-hint" style={{ textAlign: 'center' }}>
-                    A reply is still being generated…
+                    {pausedOn ? `${pausedOn} is paused. The reply comes when it's resumed.` : 'A reply is still being generated…'}
                   </div>
                 )}
               </div>

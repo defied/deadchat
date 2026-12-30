@@ -1,3 +1,4 @@
+import { holdWhilePaused } from '../middleware/holdWhilePaused';
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware/auth';
 import { adminOnly } from '../middleware/adminOnly';
@@ -117,7 +118,7 @@ router.put('/settings', adminOnly, (req: Request, res: Response): void => {
 
 // POST /api/generate/refine — rewrite a prompt for a model/site outside DeadChat
 // (the "free daily credits" launcher). Body: { prompt, kind, target }
-router.post('/refine', async (req: Request, res: Response): Promise<void> => {
+router.post('/refine', holdWhilePaused, async (req: Request, res: Response): Promise<void> => {
   const { prompt, kind, target } = (req.body || {}) as { prompt?: string; kind?: string; target?: string };
   if (typeof prompt !== 'string' || !prompt.trim()) { res.status(400).json({ error: 'prompt is required' }); return; }
   const k = kind === 'video' ? 'video' : 'image';

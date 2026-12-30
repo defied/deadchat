@@ -2,6 +2,7 @@
 // of shot an image is, one multiple-choice question per shot value.
 
 import { getOllamaUrl } from '../../appSettings';
+import { gpuFetch } from '../../gpuPauseState';
 import { withGpu } from '../gpuGate';
 import { currentWaitListener } from '../llm';
 
@@ -16,12 +17,11 @@ export async function ask(model: string, imageB64: string | string[], question: 
   const letters = options.map((_, i) => String.fromCharCode(65 + i));
   const prompt = `${question}\nOptions:\n${options.map((o, i) => `${letters[i]}. ${o}`).join('\n')}\nAnswer with the option's letter only.`;
   const r = await withGpu(model, () =>
-    fetch(`${getOllamaUrl()}/api/chat`, {
+    gpuFetch(`${getOllamaUrl()}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(120_000),
       body: JSON.stringify({ model, stream: false, keep_alive: '60s', options: { temperature: 0 }, messages: [{ role: 'user', content: prompt, images: Array.isArray(imageB64) ? imageB64 : [imageB64] }] }),
-    }),
+    }, { timeoutMs: 120_000 }),
     currentWaitListener(),
   );
   if (!r.ok) throw new Error(`${model}: ${r.status} ${(await r.text()).slice(0, 160)}`);

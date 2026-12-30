@@ -6,6 +6,7 @@
  * /v1/chat/completions, /v1/completions) sends a request to one of these when it names a model
  * that one of them serves; everything else goes to Ollama as before.
  */
+import { isPaused } from './gpuPauseState';
 import {
   parseOpenAiBackends,
   routeToOpenAiBackend,
@@ -60,7 +61,7 @@ export function listOpenAiBackends() {
 
 /** Backend + upstream model id for a request's model, or null if no OpenAI-compatible backend serves it. */
 export function routeOpenAiModel(model: string | null | undefined): { id: string; baseUrl: string; model: string } | null {
-  const candidates: OpenAiCandidate[] = defs.map((d) => ({ id: d.id, available: health.get(d.id)!.available, models: health.get(d.id)!.models }));
+  const candidates: OpenAiCandidate[] = defs.map((d) => ({ id: d.id, available: health.get(d.id)!.available || isPaused(d.baseUrl), models: health.get(d.id)!.models }));
   const r = routeToOpenAiBackend(candidates, model);
   if (!r) return null;
   return { id: r.id, baseUrl: defs.find((d) => d.id === r.id)!.baseUrl, model: r.model };

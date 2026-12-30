@@ -3,7 +3,8 @@
 
 import { randomUUID } from 'crypto';
 import { getComfyuiUrl } from '../comfyuiSettings';
-import { pollHistory, fetchOutputFile } from '../comfyui';
+import { cancelPrompt, pollHistory, fetchOutputFile } from '../comfyui';
+import { isPaused, whenRunning } from '../gpuPauseState';
 import { getComfyApiKey, getCloudflareCredentials, getCloudflareUsage } from './settings';
 import { cloudflareCost } from './cloudflare';
 import { MEDIA_MODELS, type Graph, type MediaModel } from './catalog';
@@ -31,9 +32,20 @@ export async function uploadInputImage(bytes: Buffer, mime: string, name = 'dead
   return data.subfolder ? `${data.subfolder}/${data.name}` : data.name;
 }
 
-export async function runGraph(
+/** Queue a graph and wait for its files. If the machine is paused meanwhile, it renders again after. */
+export function runGraph(model: MediaModel, graph: Graph, onProgress?: (p: number) => void): Promise<RunOutput[]> {
+  return whenRunning(
+    base(),
+    (signal) => runGraphOnce(model, graph, signal, onProgress),
+    // Hosted models are billed per run and don't use this GPU: let one that has started finish.
+    model.backend === 'api' ? { uninterruptible: `Waiting for ${model.label} (hosted, not on this GPU)` } : {},
+  );
+}
+
+async function runGraphOnce(
   model: MediaModel,
   graph: Graph,
+  signal: AbortSignal,
   onProgress?: (p: number) => void,
 ): Promise<RunOutput[]> {
   const body: Record<string, unknown> = { prompt: graph, client_id: randomUUID() };
@@ -53,7 +65,14 @@ export async function runGraph(
   }
   const { prompt_id } = (await r.json()) as { prompt_id: string };
   const timeout = model.kind === 'image' ? 15 * 60_000 : 45 * 60_000;
-  const files = await pollHistory(prompt_id, onProgress, timeout);
+  let files;
+  try {
+    signal.throwIfAborted();
+    files = await pollHistory(prompt_id, onProgress, timeout, undefined, signal);
+  } catch (e) {
+    if (signal.aborted) await cancelPrompt(prompt_id);
+    throw e;
+  }
   const wanted = files.filter((f) => f.type === 'output');
   if (wanted.length === 0) throw new Error(`${model.label} finished without producing a file`);
   return Promise.all(
@@ -125,6 +144,7 @@ export function invalidateAvailability(): void {
  * false, or undefined when nothing's been checked yet (a check starts then).
  */
 export function knownAvailable(id: string): boolean | undefined {
+  if (isPaused(base())) return undefined; // ComfyUI may be closed until it's resumed
   if (!cache || Date.now() - cache.at > 5 * 60_000) {
     void snapshot().catch(() => undefined);
     if (!cache) return undefined;
@@ -156,7 +176,9 @@ export async function availabilityFor(models = MEDIA_MODELS): Promise<Record<str
           : { available: true };
       continue;
     }
-    if (!snap.reachable) {
+    if (!snap.reachable && isPaused(base())) {
+      out[m.id] = { available: true }; // jobs queue up and run once it's resumed
+    } else if (!snap.reachable) {
       out[m.id] = { available: false, reason: 'ComfyUI is offline' };
     } else if (m.backend === 'api') {
       out[m.id] = !snap.apiNodes

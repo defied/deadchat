@@ -15,6 +15,7 @@ import fs from 'fs';
 import sharp from 'sharp';
 import db from '../../db/connection';
 import { getOllamaUrl } from '../appSettings';
+import { gpuFetch, isPaused, waitUntilResumed } from '../gpuPauseState';
 import { getActiveModel, getModelCapabilities, listChatModels } from '../chatModels';
 import * as store from './store';
 import type { CaseItem, MedicalCase } from './store';
@@ -193,10 +194,10 @@ export async function frameModelOptions(): Promise<{ options: FrameModelOption[]
 }
 
 async function ollama(model: string, system: string, user: string, images: string[], json: boolean, signal: AbortSignal, numCtx = 16384): Promise<string> {
-  const r = await fetch(`${getOllamaUrl()}/api/chat`, {
+  const r = await gpuFetch(`${getOllamaUrl()}/api/chat`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    signal: AbortSignal.any([signal, AbortSignal.timeout(LLM_TIMEOUT)]),
+    signal,
     body: JSON.stringify({
       model,
       stream: false,
@@ -210,7 +211,7 @@ async function ollama(model: string, system: string, user: string, images: strin
         { role: 'user', content: user, ...(images.length ? { images } : {}) },
       ],
     }),
-  });
+  }, { timeoutMs: LLM_TIMEOUT });
   if (!r.ok) throw new Error(`Ollama ${r.status}: ${(await r.text()).slice(0, 300)}`);
   const d = (await r.json()) as { message?: { content?: string } };
   return (d.message?.content ?? '').trim();
@@ -320,8 +321,10 @@ export async function createAnalysis(item: CaseItem, pipeline: PipelineId, frame
   const src = framesOf(item);
   if (!src.files.length) throw new Error(item.kind === 'video' ? 'Sample the video frames first' : 'This item has no frames or image to analyse');
   const caps = await getModelCapabilities(frameModel);
-  if (!caps.length) throw new Error(`${frameModel} is not installed on the GPU box`);
-  if (!caps.includes('vision')) throw new Error(`${frameModel} can’t see images`);
+  // Ollama may be closed during a pause: the run is queued and checks nothing until it's resumed.
+  const unknown = !caps.length && isPaused(getOllamaUrl());
+  if (!caps.length && !unknown) throw new Error(`${frameModel} is not installed on the GPU box`);
+  if (!unknown && !caps.includes('vision')) throw new Error(`${frameModel} can’t see images`);
   const busy = db.prepare("SELECT id FROM case_analyses WHERE item_id = ? AND status IN ('queued','running')").get(item.id);
   if (busy) throw new Error('This item is already being analysed');
   const h = await med.health();
@@ -433,6 +436,7 @@ async function run(id: number, signal: AbortSignal): Promise<void> {
     // 2. Specialists.
     for (const sid of pipeline.specialists) {
       await stageRun(`spec:${sid}`, async () => {
+        await waitUntilResumed(med.medServiceUrl(), signal);
         const t0 = Date.now();
         const h = await med.health();
         const m = h.models.find((x) => x.id === sid);
@@ -445,7 +449,7 @@ async function run(id: number, signal: AbortSignal): Promise<void> {
           sid,
           { fps: src.fps, unit: src.unit, modality: d?.modality, age: d?.patientAge ?? c.profile.age, sex: d?.patientSex ?? c.profile.sex, heartRate: d?.heartRate, pixelSpacing: d?.pixelSpacing, sliceThickness: d?.sliceThickness, view: d?.viewPosition },
           src.files,
-          AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]),
+          signal,
         );
         setResults({ specialists: { ...(a.results.specialists ?? {}), [sid]: out } });
         setStage(`spec:${sid}`, { done: 1, secPerUnit: (Date.now() - t0) / 1000 });

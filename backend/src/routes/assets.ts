@@ -1,3 +1,4 @@
+import { holdWhilePaused } from '../middleware/holdWhilePaused';
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware/auth';
 import * as assetPipeline from '../services/assetPipeline';
@@ -61,7 +62,7 @@ router.get('/:id/estimate', (req: Request, res: Response): void => {
 });
 
 // POST /api/assets/:id/revise  { note }
-router.post('/:id/revise', async (req: Request, res: Response): Promise<void> => {
+router.post('/:id/revise', holdWhilePaused, async (req: Request, res: Response): Promise<void> => {
   const asset = ownedAsset(req, res);
   if (!asset) return;
   const { note } = req.body as { note?: string };
