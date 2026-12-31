@@ -195,6 +195,35 @@ test('asking for media gets a refusal, before any model is called', async () => 
   assert.equal((await ask('I’d love to see Maya in the rain, show me')).kind, 'media');
 });
 
+test('a lens sum is calculated, never refused and never left to the model', async () => {
+  model({ sort: { kind: 'media' }, own: { answer: '24mm', sure: true } });
+  const m = await ask("What's the wide angle equivalent in a 35mm anamorphic 1.6x?");
+  assert.equal(m.kind, 'math');
+  assert.match(m.body, /About 21\.9mm.*35 ÷ 1\.6 = 21\.9.*frames like a 35mm/s);
+  assert.match((await ask('This is a math question, not a creative question.')).body, /21\.9mm/);
+  assert.equal(calls.length, 0);
+});
+
+test('the model alone can’t turn a question into a media refusal', async () => {
+  sourceDeps.fetchPage = async () => Promise.reject(new Error('off'));
+  model({ sort: { kind: 'media' } });
+  for (const t of ['What’s the T-stop range of a good cine zoom?', 'How do I make a storyboard?', 'This is a math question, not a creative question.']) assert.equal((await ask(t)).kind, 'advice', t);
+  for (const t of ['I’d love to see Maya in the rain, show me', 'Turn this scene into a picture', 'I want a poster of the bus']) assert.equal((await ask(t)).kind, 'media', t);
+});
+
+test('a wrong sum in the model’s answer is sent back once, then flagged', async () => {
+  sourceDeps.fetchPage = async () => Promise.reject(new Error('off'));
+  model({});
+  const base = a.assistantDeps.llmJson;
+  const answers = (list: string[]) => {
+    a.assistantDeps.llmJson = (async (s: string, u: string, o: never) => (s.includes('"latest"') ? { answer: list.shift(), sure: true } : base(s, u, o))) as unknown as Llm;
+  };
+  answers(['A 90 minute film is 90 * 24 = 3000.', 'A 90 minute film is 90 * 24 = 2160.']);
+  assert.equal((await ask('How many frames is that?')).body, 'A 90 minute film is 90 * 24 = 2160.');
+  answers(['So 90 * 24 = 3000.', 'So 90 * 24 = 3000.']);
+  assert.match((await ask('How many frames is that?')).body, /Check the math above.*2160, not 3000/s);
+});
+
 test('pages are read once and kept; a failed page is not retried at once, and older text still serves', async () => {
   const url = LIBRARY[0].url;
   const { readLibraryPages } = require('./sources') as typeof import('./sources'); // eslint-disable-line @typescript-eslint/no-require-imports

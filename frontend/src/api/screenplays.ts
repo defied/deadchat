@@ -874,8 +874,8 @@ export interface AssistantPoint {
 export interface AssistantMessage {
   id: number;
   role: 'user' | 'assistant';
-  /** advice: `body` is the model's own answer, `points` what backs it up. none: no answer. media: asked for media, which it never makes. idea: sounds like an idea for DeadChat. */
-  kind: 'advice' | 'none' | 'media' | 'idea' | 'other';
+  /** advice: `body` is the model's own answer, `points` what backs it up. math: `body` was worked out by DeadChat, not the model. none: no answer. media: asked for media, which it never makes. idea: sounds like an idea for DeadChat. */
+  kind: 'advice' | 'math' | 'none' | 'media' | 'idea' | 'other';
   body: string;
   points: AssistantPoint[];
   status: 'queued' | 'running' | 'done' | 'failed';

@@ -9,6 +9,7 @@
 //   3. It searches the internet when the question is about something recent,
 //      when the model isn't sure, or when the library has nothing.
 //
+// Lens sums are worked out in code (lensMath.ts), not by the model.
 // It has no tools, so it can't make images, video or audio.
 
 import db from '../../../db/connection';
@@ -16,11 +17,12 @@ import { agentPrompt, defineAgent, withAgentPrompts } from '../agents';
 import { asString, llmJson, withWaitListener } from '../llm';
 import * as store from '../store';
 import { cinemaModel } from './cinemaModel';
+import { lensMath, wrongSums } from './lensMath';
 import { TOPICS, type Topic } from './library';
 import { pickSentences, pickSources, sourceBlock, toPoints, type Point, type SourceText } from './passages';
 import { readLibraryPages, searchWeb } from './sources';
 
-export type MessageKind = 'advice' | 'none' | 'media' | 'idea' | 'other';
+export type MessageKind = 'advice' | 'math' | 'none' | 'media' | 'idea' | 'other';
 
 export interface AssistantMessage {
   id: number;
@@ -43,6 +45,7 @@ defineAgent({
     'Answer the question directly and practically from your own knowledge, in under 150 words of plain text. Say what to do, why it works, and one thing to watch for. ' +
     'If the message is not about filmmaking, answer in one sentence and offer help with their film. ' +
     'Do not quote anyone, name sources or give links: the app adds those. Never offer to make images, video, music or sound. ' +
+    'When the answer needs arithmetic, write each step as a sum, like 24 * 60 = 1440. ' +
     'Set sure to false when you do not know or are guessing. Set latest to true when the answer depends on recent gear, software, prices, rules, releases or news. ' +
     'Return {"answer": "your answer", "sure": true, "latest": false}.',
 });
@@ -56,8 +59,8 @@ const QUOTES_PROMPT =
 
 const SORT_PROMPT =
   'You sort messages sent to the assistant in a screenwriting app. Decide the kind: ' +
-  '"advice" = a question about making films (writing, directing, camera, light, sound, editing, design, scheduling, money, safety, pitching); ' +
-  '"media" = asks you to create an image, video, animation, music, voice or sound; ' +
+  '"advice" = a question about making films (writing, directing, camera, light, sound, editing, design, scheduling, money, safety, pitching), including sums and technical questions about lenses, cameras and formats; ' +
+  '"media" = tells you to create an image, video, animation, music, voice or sound for them (a question about how something is done is advice); ' +
   '"idea" = wants the app itself changed or reports a problem with the app; "other" = anything else. ' +
   `For advice, list one to three topics from: ${TOPICS.join(', ')}; and write search as a short search query for it. ` +
   'Return {"kind": "advice|media|idea|other", "topics": ["topic"], "search": "query"}.';
@@ -72,6 +75,18 @@ export const assistantDeps = { llmJson };
 /** Plain requests to make something, caught before any model sees them. */
 export const asksForMedia = (text: string): boolean =>
   /^\W*(?:(?:please|can you|could you|will you|would you|i want you to|i need you to)\s+)*(?:generate|draw|render|paint|animate|create|make|compose|record|produce)\s+(?:me\s+|us\s+)?(?:(?:a|an|the|some|my|this|one|\d+)\s+)?(?:[\w-]+\s+){0,3}(?:images?|pictures?|photos?|videos?|clips?|animations?|storyboards?|posters?|illustrations?|songs?|soundtracks?|voice-?overs?|sound effects?)\b/i.test(text);
+
+/**
+ * Whether a message could be a request to make something at all. The model
+ * sorts what the pattern above misses, but it has called plain questions
+ * ("What's the wide angle equivalent…") media requests, so it needs this too.
+ */
+export function mightAskForMedia(text: string): boolean {
+  const t = text.trim();
+  if (/\b(?:show|make|draw|give|generate|create|send|paint|sketch|render)\s+(?:me|us)\b/i.test(t)) return true;
+  if (/^\W*(?:what|how|why|when|where|which|who|is|are|was|were|do|does|did|should|this is|that is|that’s|that's)\b/i.test(t)) return false;
+  return /\b(?:generate|draw|render|paint|animate|create|make|compose|record|produce|design|sketch|illustrate|visuali[sz]e|turn|show|see|want|need)\b/i.test(t);
+}
 
 // ── storage ──────────────────────────────────────────────────────────────────
 
@@ -150,22 +165,37 @@ async function answer(row: Row): Promise<void> {
   const question = before.shift()?.body ?? '';
   const reply = (kind: MessageKind, body: string, points: Point[] = []) => save(row.id, { kind, body, points: JSON.stringify(points), status: 'done', progress: '' });
   if (asksForMedia(question)) return reply('media', MEDIA_REPLY);
+  const lastAsked = before.find((m) => m.role === 'user')?.body;
+  const sum = lensMath(question, lastAsked);
+  if (sum) {
+    save(row.id, { topics: JSON.stringify(['lenses']) });
+    return reply('math', sum);
+  }
 
   const model = cinemaModel();
   save(row.id, { status: 'running', progress: 'Thinking…' });
   // A short follow-up ("and at night?") only makes sense with the question before it.
-  const last = before.find((m) => m.role === 'user')?.body;
+  const last = lastAsked;
   const context = last && question.split(/\s+/).length < 9 ? `${last}\n${question}` : question;
   const sorted = await assistantDeps
     .llmJson<{ kind?: unknown; topics?: unknown; search?: unknown }>(SORT_PROMPT, `${context !== question ? `EARLIER MESSAGE: ${last}\n` : ''}MESSAGE: ${question}`, { model, temperature: 0 })
     .catch(() => ({ kind: 'advice', topics: [], search: '' }));
-  if (sorted.kind === 'media') return reply('media', MEDIA_REPLY);
+  if (sorted.kind === 'media' && mightAskForMedia(question)) return reply('media', MEDIA_REPLY);
   if (sorted.kind === 'idea') return reply('idea', IDEA_REPLY);
 
   // First, what the model itself knows.
-  const chat = [...before].reverse().map((m) => `${m.role === 'user' ? 'THEM' : 'YOU'}: ${m.body.slice(0, 600)}`).join('\n');
-  const own = await assistantDeps.llmJson<{ answer?: unknown; sure?: unknown; latest?: unknown }>(agentPrompt('advisor'), `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`, { model, temperature: 0.3 });
-  const body = cleanAnswer(own.answer);
+  // (An earlier refusal would only make it refuse again.)
+  const chat = [...before].reverse().filter((m) => m.body !== MEDIA_REPLY).map((m) => `${m.role === 'user' ? 'THEM' : 'YOU'}: ${m.body.slice(0, 600)}`).join('\n');
+  const prompt = `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`;
+  const advise = (extra = '') => assistantDeps.llmJson<{ answer?: unknown; sure?: unknown; latest?: unknown }>(agentPrompt('advisor'), prompt + extra, { model, temperature: 0.3 });
+  const own = await advise();
+  let body = cleanAnswer(own.answer);
+  const wrong = wrongSums(body);
+  if (wrong.length) {
+    const fixed = await advise(`\n\nYOUR DRAFT: ${body}\n\nThe draft has wrong sums. Correct: ${wrong.join('; ')}. Write the answer again with the correct numbers.`).then((x) => cleanAnswer(x.answer), () => '');
+    if (fixed && !wrongSums(fixed).length) body = fixed;
+    else body += `\n\n**Check the math above.** DeadChat gets ${wrong.join('; ')}.`;
+  }
   if (sorted.kind === 'other') return reply('other', body || NO_ANSWER);
   const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
   save(row.id, { kind: 'advice', body, topics: JSON.stringify(topics), progress: 'Looking for what professionals say…' });

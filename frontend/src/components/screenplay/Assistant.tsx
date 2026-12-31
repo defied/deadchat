@@ -231,14 +231,18 @@ function Message({ m, ideaSaved, onSaveIdea }: { m: AssistantMessage; ideaSaved:
   if (m.role === 'user') return <div className="sp-as-user">{m.body}</div>;
   if (m.status === 'failed') return <div className="sp-comments-error">{m.body}</div>;
   const waiting = m.status !== 'done';
-  const own = !!m.body && (m.kind === 'advice' || m.kind === 'other');
+  const own = !!m.body && (m.kind === 'advice' || m.kind === 'math' || m.kind === 'other');
   const quoted = m.points.filter((p) => p.quote);
   const links = m.points.filter((p) => !p.quote);
   return (
     <div className="sp-as-reply">
       {own ? (
         <div className="sp-as-own">
-          <small title="Written by the cinema model from its own knowledge. Check anything important.">The assistant’s own answer</small>
+          {m.kind === 'math' ? (
+            <small title="Worked out by DeadChat with a formula, not by the model.">Calculated</small>
+          ) : (
+            <small title="Written by the cinema model from its own knowledge. Check anything important.">The assistant’s own answer</small>
+          )}
           <ReactMarkdown allowedElements={['p', 'strong', 'em', 'ul', 'ol', 'li', 'br']} unwrapDisallowed>{m.body}</ReactMarkdown>
         </div>
       ) : (

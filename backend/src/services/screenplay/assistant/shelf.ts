@@ -263,7 +263,7 @@ export function pickShelf(question: string, topics: readonly string[]): Shelf {
 /** The shelf for this member's latest filmmaking question; null until they've asked one. */
 export function shelfFor(screenplayId: number, userId: number): Shelf | null {
   const last = db
-    .prepare("SELECT id, topics FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND role = 'assistant' AND kind = 'advice' ORDER BY id DESC LIMIT 1")
+    .prepare("SELECT id, topics FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND role = 'assistant' AND kind IN ('advice', 'math') ORDER BY id DESC LIMIT 1")
     .get(screenplayId, userId) as { id: number; topics: string } | undefined;
   if (!last) return null;
   const asked = db
