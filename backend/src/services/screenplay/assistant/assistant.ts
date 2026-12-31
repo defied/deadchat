@@ -83,6 +83,7 @@ interface Row {
   kind: MessageKind;
   body: string;
   points: string;
+  topics: string;
   status: AssistantMessage['status'];
   progress: string;
   created_at: string;
@@ -101,7 +102,7 @@ export function clearMessages(screenplayId: number, userId: number): void {
   db.prepare('DELETE FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ?').run(screenplayId, userId);
 }
 
-function save(id: number, patch: Partial<Pick<Row, 'kind' | 'body' | 'points' | 'status' | 'progress'>>): void {
+function save(id: number, patch: Partial<Pick<Row, 'kind' | 'body' | 'points' | 'topics' | 'status' | 'progress'>>): void {
   const keys = Object.keys(patch) as Array<keyof typeof patch>;
   db.prepare(`UPDATE screenplay_assistant_messages SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => patch[k]!), id);
 }
@@ -166,10 +167,10 @@ async function answer(row: Row): Promise<void> {
   const own = await assistantDeps.llmJson<{ answer?: unknown; sure?: unknown; latest?: unknown }>(agentPrompt('advisor'), `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`, { model, temperature: 0.3 });
   const body = cleanAnswer(own.answer);
   if (sorted.kind === 'other') return reply('other', body || NO_ANSWER);
-  save(row.id, { kind: 'advice', body, progress: 'Looking for what professionals say…' });
+  const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
+  save(row.id, { kind: 'advice', body, topics: JSON.stringify(topics), progress: 'Looking for what professionals say…' });
 
   // Then who backs it up. The answer stands even if this part fails.
-  const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
   const search = asString(sorted.search, 200) || context.slice(0, 200);
   const web = () => {
     save(row.id, { progress: 'Searching the internet…' });
