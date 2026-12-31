@@ -9,6 +9,7 @@ import { similarity, type Features } from './trajectory';
 import { countArchives, pageImage, type Kind } from './files';
 import { ufoConfig } from './config';
 import { checkSky } from './known';
+import { fileLabel } from './graph';
 
 export interface CaseSummary {
   id: number;
@@ -64,7 +65,7 @@ export async function status() {
          (SELECT count(*)::int FROM pages) AS pages,
          (SELECT count(*)::int FROM pages WHERE text_from = 'ocr') AS pages_ocr,
          (SELECT count(*)::int FROM cases) AS cases,
-         (SELECT count(*)::int FROM case_links) AS links,
+         (SELECT count(*) FROM case_links)::int + (SELECT count(*) FROM source_links)::int AS links,
          (SELECT count(*)::int FROM media) AS media,
          (SELECT coalesce(sum(bytes), 0)::text FROM sources WHERE duplicate_of IS NULL) AS bytes`,
     ),
@@ -298,11 +299,14 @@ export async function getSource(id: number) {
 }
 
 export async function listMedia(limit = 100, offset = 0) {
-  return q(
-    `SELECT m.id::int, m.source_id::int, s.path AS source_path, s.kind, m.duration_s, m.width, m.height, m.description, m.features
+  const rows = await q<{ source_path: string; catalog_id: string | null }>(
+    `SELECT m.id::int, m.source_id::int, s.path AS source_path, s.kind, s.catalog_id, m.duration_s, m.width, m.height, m.description, m.features,
+       (SELECT count(*)::int FROM source_links l JOIN sources o ON o.id = CASE WHEN l.source_a = s.id THEN l.source_b ELSE l.source_a END
+        WHERE (l.source_a = s.id OR l.source_b = s.id) AND l.kind IN ('official', 'related') AND o.kind = 'pdf') AS reports
      FROM media m JOIN sources s ON s.id = m.source_id ORDER BY s.path LIMIT $1 OFFSET $2`,
     [Math.min(limit, 500), offset],
   );
+  return rows.map((r) => ({ ...r, title: r.catalog_id ? fileLabel(r.source_path, r.catalog_id) : null }));
 }
 
 export async function getMedia(id: number) {

@@ -159,6 +159,59 @@ export interface MediaItem {
   height: number | null;
   description: string | null;
   features: MotionFeature[] | null;
+  /** Title in the government's index, when the file is in it. */
+  title: string | null;
+  /** Reports linked to it (officially or by someone here). */
+  reports: number;
+}
+
+// ---------- correlations ----------
+
+export type EdgeKind =
+  | 'official' | 'related' | 'reported_in' | 'same_incident' | 'similar_case' | 'similar_file'
+  | 'similar_motion' | 'similar_video' | 'possible_report' | 'place' | 'object';
+export type NodeType = 'case' | 'document' | 'video' | 'photo' | 'audio' | 'place' | 'object';
+
+export interface GraphNode {
+  id: string;
+  type: NodeType;
+  label: string;
+  sub?: string;
+  year?: number | null;
+}
+export interface GraphEdge {
+  a: string;
+  b: string;
+  kind: EdgeKind;
+  score: number | null;
+  reason: string;
+  by: string;
+}
+export interface Connection {
+  node: GraphNode;
+  kind: EdgeKind;
+  score: number | null;
+  reason: string;
+  by: string;
+}
+export interface GraphQuery {
+  focus?: string[];
+  depth?: number;
+  kinds?: EdgeKind[];
+  min?: number;
+  from?: string;
+  to?: string;
+}
+export interface FileInfo {
+  id: number;
+  path: string;
+  kind: string;
+  pages: number | null;
+  catalog_id: string | null;
+  media_id: number | null;
+  title: string;
+  index: { id: string; title: string; date: string | null; location: string | null; agency: string | null; description: string | null; url: string | null; pairedWith: string[] } | null;
+  connections: Connection[];
 }
 
 export const getStatus = async (): Promise<UfoStatus> => (await client.get('/api/ufo/status')).data;
@@ -190,6 +243,21 @@ export const pageImageUrl = (sourceId: number, page: number) => `/api/ufo/source
 export const fileUrl = (sourceId: number) => `/api/ufo/sources/${sourceId}/file`;
 
 export const timeline = async (): Promise<Array<{ year: number; n: number }>> => (await client.get('/api/ufo/timeline')).data;
-export const listMedia = async (): Promise<MediaItem[]> => (await client.get('/api/ufo/media')).data;
+export const listMedia = async (): Promise<MediaItem[]> => (await client.get('/api/ufo/media', { params: { limit: 500 } })).data;
 export const similarMotion = async (id: number): Promise<{ motion?: string; error?: string; matches: Array<{ media_id: number; source_path: string; similarity: number; motion: string }> }> =>
   (await client.get(`/api/ufo/media/${id}/similar-motion`)).data;
+
+export async function getGraph(g: GraphQuery): Promise<{ nodes: GraphNode[]; edges: GraphEdge[]; focus: string[]; more: number }> {
+  const params: Record<string, string> = {};
+  if (g.focus?.length) params.focus = g.focus.join('|');
+  if (g.depth) params.depth = String(g.depth);
+  if (g.kinds) params.kinds = g.kinds.join(',');
+  if (g.min) params.min = String(g.min);
+  if (g.from) params.from = g.from;
+  if (g.to) params.to = g.to;
+  return (await client.get('/api/ufo/graph', { params })).data;
+}
+export const searchGraph = async (q: string): Promise<GraphNode[]> => (await client.get('/api/ufo/graph/search', { params: { q } })).data;
+export const getNode = async (id: string): Promise<{ node: GraphNode; connections: Connection[] }> => (await client.get(`/api/ufo/graph/node/${encodeURIComponent(id)}`)).data;
+export const getFileInfo = async (id: number): Promise<FileInfo> => (await client.get(`/api/ufo/files/${id}/info`)).data;
+export const caseMedia = async (id: number): Promise<Connection[]> => (await client.get(`/api/ufo/cases/${id}/media`)).data;

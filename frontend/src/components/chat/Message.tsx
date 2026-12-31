@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { Bot, Brain, ChevronRight, FileText, User } from 'lucide-react';
-import type { ChatMessage } from '../../api/chat';
+import { useState, type ReactNode } from 'react';
+import { Bot, Brain, ChevronRight, FileText, User, Wrench } from 'lucide-react';
+import type { ChatMessage, ToolStep } from '../../api/chat';
 import { isImageAttachment } from '../../api/chat';
 import type { StreamState } from '../../hooks/useChatSession';
 import { ToolCallBlock } from '../ToolCallBlock';
@@ -43,7 +43,26 @@ function Attachments({ message }: { message: ChatMessage }) {
   );
 }
 
-export function MessageView({ message }: { message: ChatMessage }) {
+/** What an agent looked up for a stored reply. */
+function StepsBlock({ steps }: { steps: ToolStep[] }) {
+  return (
+    <details className="thinking">
+      <summary>
+        <Wrench size={13} />
+        {steps.length} lookup{steps.length === 1 ? '' : 's'}
+      </summary>
+      <ul className="thinking-content msg-steps">
+        {steps.map((s, i) => (
+          <li key={i}>
+            <code>{s.name}</code> {JSON.stringify(s.input)} → {s.summary}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+export function MessageView({ message, extra }: { message: ChatMessage; extra?: ReactNode }) {
   const isUser = message.role === 'user';
   const isError = message.local === 'error';
   return (
@@ -51,6 +70,7 @@ export function MessageView({ message }: { message: ChatMessage }) {
       <div className="msg-avatar">{isUser ? <User size={15} /> : <Bot size={15} />}</div>
       <div className="msg-body">
         {!isUser && message.thinking && <ThinkingBlock text={message.thinking} />}
+        {!isUser && !!message.tools?.length && <StepsBlock steps={message.tools} />}
         <Attachments message={message} />
         {(message.content || isUser) && (
           <div className="msg-bubble">
@@ -62,6 +82,7 @@ export function MessageView({ message }: { message: ChatMessage }) {
             (stopped before answering)
           </div>
         )}
+        {extra}
         {!isError && message.content && (
           <div className="msg-tools">
             <CopyButton text={message.content} label="Copy message" />

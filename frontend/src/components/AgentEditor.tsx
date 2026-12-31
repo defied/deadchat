@@ -7,6 +7,7 @@ export interface AgentDraft {
   description: string;
   system_prompt: string;
   agentic?: number | boolean;
+  scope?: string | null;
 }
 
 export interface AgentSaveData {
@@ -14,6 +15,7 @@ export interface AgentSaveData {
   description: string;
   system_prompt: string;
   agentic: boolean;
+  scope: 'ufo' | null;
 }
 
 interface AgentEditorProps {
@@ -28,6 +30,7 @@ export function AgentEditor({ agent, title, onSave, onCancel }: AgentEditorProps
   const [description, setDescription] = useState('');
   const [systemPrompt, setSystemPrompt] = useState('');
   const [agentic, setAgentic] = useState(false);
+  const [ufo, setUfo] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -36,6 +39,7 @@ export function AgentEditor({ agent, title, onSave, onCancel }: AgentEditorProps
     setDescription(agent?.description || '');
     setSystemPrompt(agent?.system_prompt || '');
     setAgentic(!!agent?.agentic);
+    setUfo(agent?.scope === 'ufo');
     setError('');
   }, [agent]);
 
@@ -45,7 +49,7 @@ export function AgentEditor({ agent, title, onSave, onCancel }: AgentEditorProps
     setError('');
     setSaving(true);
     try {
-      await onSave({ name: name.trim(), description: description.trim(), system_prompt: systemPrompt, agentic });
+      await onSave({ name: name.trim(), description: description.trim(), system_prompt: systemPrompt, agentic: agentic || ufo, scope: ufo ? 'ufo' : null });
     } catch (err) {
       setError(errorMessage(err, 'Save failed.'));
     } finally {
@@ -112,6 +116,16 @@ export function AgentEditor({ agent, title, onSave, onCancel }: AgentEditorProps
               Runs a plan → tool → observe loop: the agent can generate images and video, list models and check
               backends. Replies arrive per step instead of token-by-token. Works best with tool-capable models such as
               qwen3.8.
+            </div>
+          </span>
+        </label>
+
+        <label className="toggle" style={{ marginTop: 12 }}>
+          <input type="checkbox" checked={ufo} onChange={(e) => setUfo(e.target.checked)} disabled={saving} />
+          <span>
+            <b style={{ color: 'var(--color-text)' }}>For the UFO files</b>
+            <div className="field-hint" style={{ marginTop: 2 }}>
+              Offered in the UFO files tab instead of Chat, with tools to search the cases, pages, videos and links.
             </div>
           </span>
         </label>

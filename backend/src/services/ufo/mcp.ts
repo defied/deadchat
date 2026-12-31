@@ -3,6 +3,8 @@
 // The transport and auth live in routes/mcp.ts; this file is the JSON-RPC handling and the tools.
 
 import * as store from './store';
+import { connections, fileInfo, graph, isNodeId, searchNodes, EDGE_KINDS, type EdgeKind } from './graph';
+import { linkFiles } from './correlate';
 
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 
@@ -24,6 +26,10 @@ const n = (v: unknown, name: string): number => {
 };
 const optN = (v: unknown, name: string) => (v === undefined || v === null || v === '' ? undefined : n(v, name));
 const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** Who made a link: "agent:…" from the chat in the tab, otherwise an MCP client. */
+const by = (who: string) => (who.startsWith('agent:') ? who : `mcp:${who}`);
+const kindList = (v: unknown): EdgeKind[] | undefined => (Array.isArray(v) ? (EDGE_KINDS as readonly string[]).filter((k) => v.includes(k)) as EdgeKind[] : undefined);
 
 export class RpcError extends Error {
   constructor(public code: number, message: string) {
@@ -161,6 +167,66 @@ export const TOOLS: Tool[] = [
     run: (a) => store.compareTrajectories(n(a.media_id, 'media_id'), optN(a.limit, 'limit')),
   },
   {
+    name: 'get_connections',
+    title: 'What is this connected to?',
+    description:
+      'Everything one item is linked to, strongest first, each with the reason and who made the link: its report or video (kind official = stated by the ' +
+      'government index), same incident, similar cases, files, footage or motion, place and object type. id is case:12, file:4, place:38.75,-77 or object:disc.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' }, kinds: { type: 'array', items: { type: 'string', enum: [...EDGE_KINDS] } }, limit: { type: 'integer', default: 30 } },
+      required: ['id'],
+    },
+    annotations: READ,
+    run: async (a) => (await connections(String(a.id), kindList(a.kinds), optN(a.limit, 'limit') ?? 30)) ?? { error: 'no such item; ids look like case:12 or file:4' },
+  },
+  {
+    name: 'find_items',
+    title: 'Find files, videos and cases by name',
+    description: 'Look up cases and files by title, place, shape, file name or official id (e.g. "DOW-UAP-PR116", "DOD_111830151", "Tremonton"). Returns ids for the other tools.',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, limit: { type: 'integer', default: 15 } }, required: ['text'] },
+    annotations: READ,
+    run: (a) => searchNodes(String(a.text ?? ''), Math.min(optN(a.limit, 'limit') ?? 15, 50)),
+  },
+  {
+    name: 'get_file',
+    title: 'About a file or video',
+    description: 'The official title, date, place and description of a file (from the government index, when it has one), and everything it is linked to: the report for a video, the videos for a report, the cases read from it.',
+    inputSchema: { type: 'object', properties: { source_id: { type: 'integer' } }, required: ['source_id'] },
+    annotations: READ,
+    run: async (a) => (await fileInfo(n(a.source_id, 'source_id'))) ?? { error: 'no such file' },
+  },
+  {
+    name: 'show_graph',
+    title: 'Show on the graph',
+    description: 'Put items on the correlation graph beside the chat for the person to see, with what connects them. Use it when connections are the answer. focus is a list of ids such as case:12, file:4, object:disc.',
+    inputSchema: {
+      type: 'object',
+      properties: { focus: { type: 'array', items: { type: 'string' }, maxItems: 40 }, depth: { type: 'integer', minimum: 1, maximum: 2, default: 1 }, kinds: { type: 'array', items: { type: 'string', enum: [...EDGE_KINDS] } } },
+      required: ['focus'],
+    },
+    annotations: READ,
+    run: async (a) => {
+      const focus = (Array.isArray(a.focus) ? a.focus.map(String) : []).filter(isNodeId);
+      if (!focus.length) throw new Error('focus needs ids such as case:12 or file:4');
+      const g = await graph({ focus, depth: optN(a.depth, 'depth') ?? 1, kinds: kindList(a.kinds), limit: 80 });
+      return { shown: g.nodes.length, focus: g.focus, not_found: focus.filter((f) => !g.focus.includes(f)), connections: g.edges.slice(0, 40).map((e) => ({ a: e.a, b: e.b, kind: e.kind, reason: e.reason })) };
+    },
+  },
+  {
+    name: 'link_files',
+    title: 'Link two files',
+    description: 'Record that two files belong together, for example a video and the report about it, with your reason. Only when the records support it: say what in them does.',
+    inputSchema: { type: 'object', properties: { file_a: { type: 'integer' }, file_b: { type: 'integer' }, reason: { type: 'string' } }, required: ['file_a', 'file_b', 'reason'] },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (a, who) => {
+      const reason = s(a.reason);
+      if (!reason) throw new RpcError(-32602, 'reason is required');
+      await linkFiles(n(a.file_a, 'file_a'), n(a.file_b, 'file_b'), reason, by(who));
+      return { ok: true };
+    },
+  },
+  {
     name: 'link_cases',
     title: 'Link two cases',
     description: 'Record that two cases describe the same incident, or are similar, with your reason. Shown in the UFO Files tab.',
@@ -178,7 +244,7 @@ export const TOOLS: Tool[] = [
     run: async (a, who) => {
       const kind = a.kind === 'same_incident' ? 'same_incident' : a.kind === 'similar' ? 'similar' : null;
       if (!kind) throw new RpcError(-32602, 'kind must be same_incident or similar');
-      await store.addLink(n(a.case_a, 'case_a'), n(a.case_b, 'case_b'), kind, s(a.reason) ?? '', `mcp:${who}`);
+      await store.addLink(n(a.case_a, 'case_a'), n(a.case_b, 'case_b'), kind, s(a.reason) ?? '', by(who));
       return { ok: true };
     },
   },
@@ -211,7 +277,7 @@ export const TOOLS: Tool[] = [
 const INSTRUCTIONS =
   'Tools over declassified UAP/UFO records (war.gov/ufo releases and National Archives collections) that a pipeline has transcribed, ' +
   'split into cases and cross-linked. Every case field carries the quote and page it came from; treat fields listed in ' +
-  'unverified_fields as unconfirmed and read the page (get_page) before relying on them. lat/lon are estimates from the place name. ' +
+  'unverified_fields as unconfirmed and read the page (get_page) before relying on them. lat/lon are estimates from the place name. A link of kind official is stated by the government index; possible_report and the similar_* kinds are leads. ' +
   'Prefer check_sky and the records\u2019 own explanations before calling anything unexplained.';
 
 interface RpcRequest {

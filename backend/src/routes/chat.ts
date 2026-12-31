@@ -11,6 +11,8 @@ import {
 } from '../services/ollamaBackends';
 import { parseStoredAttachments } from '../services/attachments';
 import { isGenerating } from '../ws/chatHandler';
+import { hasTab } from '../services/tabs';
+import { MAX_AGENTS, type ChatAgent } from '../services/ufo/agentChat';
 import type { Session, Message } from '../types/models';
 
 const router = Router();
@@ -24,6 +26,27 @@ const SESSION_SELECT = `SELECT s.*, (SELECT COUNT(*) FROM messages m WHERE m.ses
 function getOwnedSession(id: number, userId: number): Session | undefined {
   return db.prepare('SELECT * FROM sessions WHERE id = ? AND user_id = ?').get(id, userId) as Session | undefined;
 }
+
+/** Look up the agents a UFO files chat should use, copying their prompts so later edits don't change the chat. */
+function resolveAgents(raw: unknown, userId: number): ChatAgent[] | null {
+  if (!Array.isArray(raw) || raw.length > MAX_AGENTS) return null;
+  const out: ChatAgent[] = [];
+  for (const a of raw as Array<{ source?: unknown; id?: unknown }>) {
+    const row = !Number.isInteger(a?.id) ? undefined
+      : a.source === 'library' ? db.prepare('SELECT name, system_prompt FROM agent_library WHERE id = ?').get(a.id)
+      : a.source === 'user' ? db.prepare('SELECT name, system_prompt FROM user_agents WHERE id = ? AND user_id = ?').get(a.id, userId)
+      : undefined;
+    if (!row) return null;
+    out.push({ source: a.source as ChatAgent['source'], id: a.id as number, ...(row as { name: string; system_prompt: string }) });
+  }
+  return out;
+}
+
+/** What the client sees of a session: agent names, not the stored prompts. */
+const forClient = (s: Session) => ({
+  ...s,
+  agents: s.agents ? (JSON.parse(s.agents) as ChatAgent[]).map(({ source, id, name }) => ({ source, id, name })) : [],
+});
 
 /** Models on one backend, using that backend's default model. */
 function modelsOn(backendId: string) {
@@ -70,19 +93,30 @@ router.get('/models', async (req: Request, res: Response): Promise<void> => {
 
 // GET /api/chat/sessions — most recently active first
 router.get('/sessions', (req: Request, res: Response): void => {
+  const scope = req.query.scope === 'ufo' ? 'ufo' : null;
   const sessions = db.prepare(
     `${SESSION_SELECT}
-     WHERE s.user_id = ?
+     WHERE s.user_id = ? AND s.scope IS ?
      ORDER BY COALESCE(s.updated_at, s.created_at) DESC, s.id DESC`
-  ).all(req.user!.id) as Session[];
+  ).all(req.user!.id, scope) as Session[];
 
-  res.json({ sessions });
+  res.json({ sessions: sessions.map(forClient) });
 });
 
 // POST /api/chat/sessions
 // Body: { title?, agentSource?, agentId?, model?, backend? }
 router.post('/sessions', async (req: Request, res: Response): Promise<void> => {
   const { title, agentSource, agentId, model } = req.body || {};
+  const scope = req.body?.scope === 'ufo' ? 'ufo' : null;
+  if (!(scope ? hasTab(req.user!.id, 'ufo') : hasTab(req.user!.id, 'chat', 'api'))) {
+    res.status(403).json({ error: 'You do not have access to this section' });
+    return;
+  }
+  const agents = scope && req.body?.agents !== undefined ? resolveAgents(req.body.agents, req.user!.id) : [];
+  if (!agents) {
+    res.status(400).json({ error: `agents must be up to ${MAX_AGENTS} agents you can use` });
+    return;
+  }
   const backendField = parseBackendField(req.body?.backend);
   if (!backendField.ok) {
     res.status(400).json({ error: backendField.error });
@@ -133,8 +167,8 @@ router.post('/sessions', async (req: Request, res: Response): Promise<void> => {
   }
 
   const result = db.prepare(
-    `INSERT INTO sessions (user_id, title, agent_source, agent_id, agent_name, system_prompt, agent_agentic, model, backend, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
+    `INSERT INTO sessions (user_id, title, agent_source, agent_id, agent_name, system_prompt, agent_agentic, model, backend, scope, agents, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
   ).run(
     req.user!.id,
     typeof title === 'string' && title.trim() ? title.trim().slice(0, 120) : 'New Chat',
@@ -145,11 +179,13 @@ router.post('/sessions', async (req: Request, res: Response): Promise<void> => {
     agentAgentic,
     sessionModel,
     sessionBackend,
+    scope,
+    agents.length ? JSON.stringify(agents) : null,
   );
 
   const session = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(result.lastInsertRowid) as Session;
 
-  res.status(201).json({ session });
+  res.status(201).json({ session: forClient(session) });
 });
 
 // PATCH /api/chat/sessions/:id — rename, switch backend and/or switch model
@@ -188,6 +224,14 @@ router.patch('/sessions/:id', async (req: Request, res: Response): Promise<void>
     }
   }
 
+  if (existing.scope && req.body?.agents !== undefined) {
+    const agents = resolveAgents(req.body.agents, req.user!.id);
+    if (!agents) {
+      res.status(400).json({ error: `agents must be up to ${MAX_AGENTS} agents you can use` });
+      return;
+    }
+    db.prepare('UPDATE sessions SET agents = ? WHERE id = ?').run(agents.length ? JSON.stringify(agents) : null, sessionId);
+  }
   if (title !== undefined) {
     db.prepare('UPDATE sessions SET title = ? WHERE id = ?').run(title.trim().slice(0, 120), sessionId);
   }
@@ -199,7 +243,7 @@ router.patch('/sessions/:id', async (req: Request, res: Response): Promise<void>
   }
 
   const session = db.prepare(`${SESSION_SELECT} WHERE s.id = ?`).get(sessionId) as Session;
-  res.json({ session });
+  res.json({ session: forClient(session) });
 });
 
 // GET /api/chat/sessions/:id/messages
@@ -220,6 +264,7 @@ router.get('/sessions/:id/messages', (req: Request, res: Response): void => {
   const messages = rows.map((m) => ({
     ...m,
     attachments: parseStoredAttachments(m.attachments),
+    tools: m.tools ? (JSON.parse(m.tools) as unknown) : undefined,
   }));
 
   // `generating` lets a client that reconnected mid-reply know to poll.

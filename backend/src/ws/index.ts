@@ -31,7 +31,7 @@ export function createWebSocketServer(server: HttpServer): WebSocketServer {
 
       switch (data.type) {
         case 'chat':
-          if (mustChangePassword(user.id) || !hasTab(user.id, 'chat')) {
+          if (mustChangePassword(user.id) || !hasTab(user.id, 'chat', 'ufo')) {
             ws.send(JSON.stringify({ type: 'error', sessionId: data.sessionId, message: 'You don’t have access to Chat' }));
             break;
           }

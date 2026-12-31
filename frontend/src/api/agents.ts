@@ -6,6 +6,8 @@ export interface LibraryAgent {
   description: string;
   system_prompt: string;
   agentic: number;
+  /** 'ufo' = offered in the UFO files tab instead of Chat. */
+  scope: string | null;
   created_by_user_id: number | null;
   created_at: string;
   updated_at: string;
@@ -18,6 +20,8 @@ export interface UserAgent {
   description: string;
   system_prompt: string;
   agentic: number;
+  /** 'ufo' = offered in the UFO files tab instead of Chat. */
+  scope: string | null;
   source_library_id: number | null;
   created_at: string;
   updated_at: string;
@@ -43,6 +47,7 @@ export async function createLibraryAgent(input: {
   description: string;
   system_prompt: string;
   agentic?: boolean;
+  scope?: 'ufo' | null;
 }): Promise<LibraryAgent> {
   const { data } = await client.post<{ agent: LibraryAgent }>('/api/agents/library', input);
   return data.agent;
@@ -53,6 +58,7 @@ export async function updateLibraryAgent(id: number, input: {
   description: string;
   system_prompt: string;
   agentic?: boolean;
+  scope?: 'ufo' | null;
 }): Promise<LibraryAgent> {
   const { data } = await client.put<{ agent: LibraryAgent }>(`/api/agents/library/${id}`, input);
   return data.agent;
@@ -75,6 +81,7 @@ export async function createMine(input: {
   system_prompt: string;
   source_library_id?: number | null;
   agentic?: boolean;
+  scope?: 'ufo' | null;
 }): Promise<UserAgent> {
   const { data } = await client.post<{ agent: UserAgent }>('/api/agents/mine', input);
   return data.agent;
@@ -85,6 +92,7 @@ export async function updateMine(id: number, input: {
   description: string;
   system_prompt: string;
   agentic?: boolean;
+  scope?: 'ufo' | null;
 }): Promise<UserAgent> {
   const { data } = await client.put<{ agent: UserAgent }>(`/api/agents/mine/${id}`, input);
   return data.agent;

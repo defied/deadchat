@@ -4,7 +4,7 @@
 import { q, one } from './db';
 
 /** Stages in pipeline order. GPU stages call models through the gateway and run one at a time. */
-export const STAGES = ['scan', 'register', 'split', 'ocr', 'triage', 'extract', 'compare', 'embed_pages', 'embed_case', 'link', 'known', 'media', 'track'] as const;
+export const STAGES = ['scan', 'register', 'split', 'ocr', 'triage', 'extract', 'compare', 'embed_pages', 'embed_case', 'link', 'known', 'media', 'catalog', 'similar', 'track'] as const;
 export type Stage = (typeof STAGES)[number];
 /** Which stage to pick first: later ones, so documents finish, except that tracking a video can take an hour and waits for the rest, and scoring comes first because it decides what extraction reads. */
 const PICK_ORDER = ['track', ...STAGES.filter((s) => s !== 'track' && s !== 'triage'), 'triage'];

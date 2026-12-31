@@ -6,6 +6,8 @@ import { ufoEnabled, dataPath } from '../services/ufo/config';
 import { migrate } from '../services/ufo/db';
 import * as store from '../services/ufo/store';
 import { STAGES, type Stage } from '../services/ufo/tasks';
+import { graph, connections, searchNodes, fileInfo, caseMedia, clearGraphCache, EDGE_KINDS, type EdgeKind } from '../services/ufo/graph';
+import { linkFiles } from '../services/ufo/correlate';
 
 const router = Router();
 
@@ -120,6 +122,51 @@ router.get('/search/pages', wrap(async (req, res) => {
   }
   return store.searchPages(text, req.query.semantic === '1' || req.query.semantic === 'true', int(req.query.limit, 30));
 }));
+
+// ---------- correlations ----------
+
+const kindsOf = (v: unknown): EdgeKind[] | undefined => {
+  const asked = str(v)?.split(',');
+  return asked ? ((EDGE_KINDS as readonly string[]).filter((k) => asked.includes(k)) as EdgeKind[]) : undefined;
+};
+const day = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : undefined);
+
+router.get('/graph', wrap((req) => graph({
+  focus: str(req.query.focus)?.split('|'),
+  depth: int(req.query.depth, 1),
+  kinds: kindsOf(req.query.kinds),
+  minScore: Number(req.query.min) || 0,
+  from: day(req.query.from),
+  to: day(req.query.to),
+  limit: int(req.query.limit, 150),
+})));
+
+router.get('/graph/search', wrap((req) => searchNodes(str(req.query.q) ?? '', int(req.query.limit, 20))));
+
+router.get('/graph/node/:id', wrap(async (req, res) => {
+  const c = await connections(String(req.params.id));
+  if (!c) res.status(404).json({ error: 'Not found' });
+  return c;
+}));
+
+router.get('/files/:id/info', wrap(async (req, res) => {
+  const f = await fileInfo(int(req.params.id, 0)!);
+  if (!f) res.status(404).json({ error: 'File not found' });
+  return f;
+}));
+
+router.post('/files/:id/links', wrap(async (req, res) => {
+  const other = int(req.body?.fileId);
+  if (!other) {
+    res.status(400).json({ error: 'fileId is required' });
+    return;
+  }
+  await linkFiles(int(req.params.id, 0)!, other, String(req.body?.reason ?? 'linked by hand'), `user:${req.user!.username}`);
+  clearGraphCache();
+  return { ok: true };
+}));
+
+router.get('/cases/:id/media', wrap((req) => caseMedia(int(req.params.id, 0)!)));
 
 router.get('/timeline', wrap(() => store.timeline()));
 router.get('/map', wrap(() => store.mapPoints()));

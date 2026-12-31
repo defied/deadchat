@@ -34,6 +34,8 @@ export interface AgentLoopOptions {
   maxTokens?: number;
   tools?: typeof ALL_TOOL_DEFS;
   ctx: ToolContext;
+  /** Runs a tool; defaults to DeadChat's general tools. */
+  dispatch?: typeof dispatchTool;
   onEvent?: (event: AgentEvent) => void;
   /** Abort between/within steps (user pressed Stop). */
   signal?: AbortSignal;
@@ -55,6 +57,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
     maxTokens = 4096,
     ctx,
     tools = toolsForRole(ctx.role),
+    dispatch = dispatchTool,
     onEvent,
     signal,
   } = opts;
@@ -122,7 +125,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<AgentLoopRes
       let resultContent: string;
       let parsedResult: unknown;
       try {
-        const result = await dispatchTool(block.name, block.input, ctx);
+        const result = await dispatch(block.name, block.input, ctx);
         parsedResult = result;
         resultContent = JSON.stringify(result);
       } catch (e) {

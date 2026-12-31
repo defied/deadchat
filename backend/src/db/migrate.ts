@@ -57,7 +57,8 @@ export function runMigrations(): void {
 
 function seedDefaultAgents(): void {
   // Only seed when the library table is empty — admin edits are preserved.
-  const row = db.prepare('SELECT COUNT(*) as count FROM agent_library').get() as { count: number } | undefined;
+  // The UFO files agents come with migration 043, so they don't count.
+  const row = db.prepare('SELECT COUNT(*) as count FROM agent_library WHERE scope IS NULL').get() as { count: number } | undefined;
   if (!row || row.count > 0) return;
 
   console.log('[migrate] Seeding default agent library...');

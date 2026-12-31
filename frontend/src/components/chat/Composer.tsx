@@ -20,6 +20,7 @@ export function Composer({
   placeholder = 'Message DeadChat…',
   autoFocus,
   visionHint,
+  attach = true,
 }: {
   onSend: (content: string, attachments: Attachment[]) => void;
   onStop?: () => void;
@@ -28,6 +29,8 @@ export function Composer({
   autoFocus?: boolean;
   /** Shown when an image is attached but the model can't see images. */
   visionHint?: string | null;
+  /** false = text only */
+  attach?: boolean;
 }) {
   const [text, setText] = useState('');
   const [uploads, setUploads] = useState<Upload[]>([]);
@@ -48,6 +51,7 @@ export function Composer({
   }, [autoFocus]);
 
   const addFiles = useCallback(async (files: FileList | File[]) => {
+    if (!attach) return;
     for (const file of Array.from(files)) {
       const key = `${file.name}-${Date.now()}-${Math.random()}`;
       setUploads((u) => [...u, { key, name: file.name }]);
@@ -58,7 +62,7 @@ export function Composer({
         setUploads((u) => u.map((x) => (x.key === key ? { ...x, error: errorMessage(err, 'Upload failed') } : x)));
       }
     }
-  }, []);
+  }, [attach]);
 
   const uploading = uploads.some((u) => !u.attachment && !u.error);
   const ready = uploads.filter((u) => u.attachment).map((u) => u.attachment!);
@@ -140,9 +144,11 @@ export function Composer({
         />
         <div className="composer-row">
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button className="icon-btn" title="Attach files (or paste / drop them)" onClick={() => fileRef.current?.click()}>
-              <Paperclip size={17} />
-            </button>
+            {attach && (
+              <button className="icon-btn" title="Attach files (or paste / drop them)" onClick={() => fileRef.current?.click()}>
+                <Paperclip size={17} />
+              </button>
+            )}
             <input
               ref={fileRef}
               type="file"

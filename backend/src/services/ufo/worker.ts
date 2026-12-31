@@ -8,6 +8,7 @@ import { runStage } from './pipeline';
 import { startCachePruning } from './cache';
 import { ufoConfig } from './config';
 import { TRIAGE_KEY } from './relevance';
+import { CATALOG_KEY } from './catalog';
 import { ensureModel, GatewayError, type ModelCheck } from './gateway';
 
 const CPU_STAGES = STAGES.filter((s) => !GPU_STAGES.has(s));
@@ -157,6 +158,8 @@ export async function startUfoWorker(): Promise<void> {
       `pinned to ${ufoConfig.backend || 'any backend'}`,
   );
   await enqueueOnce('triage', TRIAGE_KEY());
+  await enqueueOnce('catalog', CATALOG_KEY);
+  await enqueueOnce('similar', '1');
   await enqueueOnce('compare', `1:${ufoConfig.extractModel}`);
   for (let i = 0; i < ufoConfig.cpuConcurrency; i++) {
     // The tracker takes one video at a time, so one loop is enough; the others stay free for quick work.
