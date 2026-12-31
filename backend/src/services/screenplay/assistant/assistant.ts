@@ -1,14 +1,15 @@
 // The screenplay assistant: a chat box that answers questions about any part
-// of filmmaking with recommendations from people who do it for a living.
+// of filmmaking.
 //
-//   1. A cinema model (ShotVL, never the chat model) works out what's being asked.
-//   2. DeadChat opens professional sources on it: the checked library, and
-//      trusted trade sites by web search when one is set up.
-//   3. The model picks the sentences that answer the question. What's shown is
-//      those sentences, copied from the page, with who said it and a link.
+//   1. A cinema model (ShotVL, never the chat model) answers from what it
+//      knows. That answer always shows, marked as the model's own.
+//   2. DeadChat looks for professionals who say something on it, in the checked
+//      library. The model picks sentences by number, so a quote is always
+//      copied from the page. With nothing to quote, it links what to read.
+//   3. It searches the internet when the question is about something recent,
+//      when the model isn't sure, or when the library has nothing.
 //
-// Advice with no sentence behind it is dropped, and with no source at all the
-// answer says so. It has no tools, so it can't make images, video or audio.
+// It has no tools, so it can't make images, video or audio.
 
 import db from '../../../db/connection';
 import { agentPrompt, defineAgent, withAgentPrompts } from '../agents';
@@ -16,8 +17,8 @@ import { asString, llmJson, withWaitListener } from '../llm';
 import * as store from '../store';
 import { cinemaModel } from './cinemaModel';
 import { TOPICS, type Topic } from './library';
-import { pickSentences, pickSources, sourceBlock, toPoints, type Point } from './passages';
-import { readSources } from './sources';
+import { pickSentences, pickSources, sourceBlock, toPoints, type Point, type SourceText } from './passages';
+import { readLibraryPages, searchWeb } from './sources';
 
 export type MessageKind = 'advice' | 'none' | 'media' | 'idea' | 'other';
 
@@ -35,15 +36,23 @@ export interface AssistantMessage {
 defineAgent({
   id: 'advisor',
   name: 'Cinema advisor',
-  role: 'Answers filmmaking questions in the assistant chat, only with recommendations quoted from working professionals. It never makes images, video or audio.',
+  role: 'Answers filmmaking questions in the assistant chat from its own knowledge. DeadChat then adds quotes and links from professionals. It never makes images, video or audio.',
   model: 'cinema',
   prompt:
-    'You help a filmmaker by finding what working professionals recommend. You get a question and numbered sentences (S1, S2…) from professional sources. ' +
-    'Pick up to four recommendations that answer the question. For each, say in one or two plain sentences what the professional recommends and how it applies to the question. ' +
-    'Use only what the sentences say: add no facts, names, numbers or tips of your own. Prefer recommendations from different sources. ' +
-    'Skip sentences where an interviewer is asking a question. If no sentence answers the question, give an empty list. ' +
-    'Return {"points": [{"advice": "what they recommend", "sentences": ["S4", "S5"]}]}. List one to three sentence ids, all from the same source, that say it.',
+    'You are an experienced film professional helping a filmmaker with any part of the craft: writing, directing, camera, lighting, sound, editing, design, scheduling, budgets, safety and pitching. ' +
+    'Answer the question directly and practically from your own knowledge, in under 150 words of plain text. Say what to do, why it works, and one thing to watch for. ' +
+    'If the message is not about filmmaking, answer in one sentence and offer help with their film. ' +
+    'Do not quote anyone, name sources or give links: the app adds those. Never offer to make images, video, music or sound. ' +
+    'Set sure to false when you do not know or are guessing. Set latest to true when the answer depends on recent gear, software, prices, rules, releases or news. ' +
+    'Return {"answer": "your answer", "sure": true, "latest": false}.',
 });
+
+const QUOTES_PROMPT =
+  'You help a filmmaker by finding what others recommend. You get a question and numbered sentences (S1, S2…) from pages on it. ' +
+  'Pick up to four recommendations that answer the question. For each, say in one or two plain sentences what the page recommends and how it applies. ' +
+  'Use only what the sentences say: add no facts, names, numbers or tips of your own. Prefer recommendations from different sources. ' +
+  'Skip sentences where an interviewer is asking a question. If no sentence answers the question, give an empty list. ' +
+  'Return {"points": [{"advice": "what they recommend", "sentences": ["S4", "S5"]}]}. List one to three sentence ids, all from the same source, that say it.';
 
 const SORT_PROMPT =
   'You sort messages sent to the assistant in a screenwriting app. Decide the kind: ' +
@@ -55,8 +64,7 @@ const SORT_PROMPT =
 
 const MEDIA_REPLY = 'I don’t make images, video, music or any other media. I can find what professionals recommend about how to shoot, light, score or design it, if you ask me that.';
 const IDEA_REPLY = 'That sounds like an idea for the screenplay section itself. Shall I save it for the DeadChat team?';
-const OTHER_REPLY = 'I can help with filmmaking: writing, directing, camera, lighting, sound, editing, design, scheduling, budgets, safety and pitching. What are you working on?';
-const NONE_REPLY = 'I couldn’t find a professional source that answers that, so I won’t guess. Try asking about one part of it, or in different words.';
+const NO_ANSWER = 'I couldn’t come up with an answer to that. Try asking about one part of it, or in different words.';
 
 /** The model call (swapped out in tests). */
 export const assistantDeps = { llmJson };
@@ -115,39 +123,73 @@ export function askAssistant(screenplayId: number, userId: number, input: unknow
 
 // ── answering ────────────────────────────────────────────────────────────────
 
+/** Links and picture markup have no place in the model's own words: it can't know that an address is real. */
+export const cleanAnswer = (v: unknown): string =>
+  asString(v, 2500)
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(?:https?:\/\/|www\.)\S+/gi, '')
+    .trim();
+
+async function quotes(model: string, question: string, search: string, sources: SourceText[]): Promise<Point[]> {
+  const list = pickSentences(`${question} ${search}`, sources);
+  if (!list.length) return [];
+  const out = await assistantDeps.llmJson<{ points?: unknown }>(QUOTES_PROMPT, `QUESTION: ${question}\n\n${sourceBlock(list)}`, { model, temperature: 0.1 });
+  const points = toPoints(out.points, list);
+  console.log(`[assistant] ${sources.length} pages, ${list.length} sentences, ${points.length} quotes`);
+  return points;
+}
+
+/** Strong enough to send someone to a page we haven't quoted: on one of the topics, or several of the question's words. */
+const LINK_SCORE = 4;
+
 async function answer(row: Row): Promise<void> {
-  const asked = db
-    .prepare("SELECT body FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND role = 'user' AND id < ? ORDER BY id DESC LIMIT 2")
-    .all(row.screenplay_id, row.user_id, row.id) as Array<{ body: string }>;
-  const question = asked[0]?.body ?? '';
+  const before = db
+    .prepare("SELECT role, body FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND id < ? AND body != '' ORDER BY id DESC LIMIT 5")
+    .all(row.screenplay_id, row.user_id, row.id) as Array<{ role: string; body: string }>;
+  const question = before.shift()?.body ?? '';
   const reply = (kind: MessageKind, body: string, points: Point[] = []) => save(row.id, { kind, body, points: JSON.stringify(points), status: 'done', progress: '' });
   if (asksForMedia(question)) return reply('media', MEDIA_REPLY);
 
   const model = cinemaModel();
-  save(row.id, { status: 'running', progress: 'Working out what to look up…' });
+  save(row.id, { status: 'running', progress: 'Thinking…' });
   // A short follow-up ("and at night?") only makes sense with the question before it.
-  const context = asked[1] && question.split(/\s+/).length < 9 ? `${asked[1].body}\n${question}` : question;
-  const sorted = await assistantDeps.llmJson<{ kind?: unknown; topics?: unknown; search?: unknown }>(
-    SORT_PROMPT,
-    `${context !== question ? `EARLIER MESSAGE: ${asked[1].body}\n` : ''}MESSAGE: ${question}`,
-    { model, temperature: 0 },
-  );
-  const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
+  const last = before.find((m) => m.role === 'user')?.body;
+  const context = last && question.split(/\s+/).length < 9 ? `${last}\n${question}` : question;
+  const sorted = await assistantDeps
+    .llmJson<{ kind?: unknown; topics?: unknown; search?: unknown }>(SORT_PROMPT, `${context !== question ? `EARLIER MESSAGE: ${last}\n` : ''}MESSAGE: ${question}`, { model, temperature: 0 })
+    .catch(() => ({ kind: 'advice', topics: [], search: '' }));
   if (sorted.kind === 'media') return reply('media', MEDIA_REPLY);
   if (sorted.kind === 'idea') return reply('idea', IDEA_REPLY);
-  if (sorted.kind === 'other' && !topics.length) return reply('other', OTHER_REPLY);
 
-  save(row.id, { progress: 'Reading what professionals say…' });
-  const search = asString(sorted.search, 200) || question.slice(0, 200);
-  const sources = await readSources(pickSources(context, topics), search);
-  const list = pickSentences(`${context} ${search} ${topics.join(' ')}`, sources);
-  if (!list.length) return reply('none', NONE_REPLY);
+  // First, what the model itself knows.
+  const chat = [...before].reverse().map((m) => `${m.role === 'user' ? 'THEM' : 'YOU'}: ${m.body.slice(0, 600)}`).join('\n');
+  const own = await assistantDeps.llmJson<{ answer?: unknown; sure?: unknown; latest?: unknown }>(agentPrompt('advisor'), `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`, { model, temperature: 0.3 });
+  const body = cleanAnswer(own.answer);
+  if (sorted.kind === 'other') return reply('other', body || NO_ANSWER);
+  save(row.id, { kind: 'advice', body, progress: 'Looking for what professionals say…' });
 
-  save(row.id, { progress: 'Picking out the advice…' });
-  const out = await assistantDeps.llmJson<{ points?: unknown }>(agentPrompt('advisor'), `QUESTION: ${context}\n\n${sourceBlock(list)}`, { model, temperature: 0.1 });
-  const points = toPoints(out.points, list);
-  if (!points.length) return reply('none', NONE_REPLY);
-  reply('advice', '', points);
+  // Then who backs it up. The answer stands even if this part fails.
+  const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
+  const search = asString(sorted.search, 200) || context.slice(0, 200);
+  const web = () => {
+    save(row.id, { progress: 'Searching the internet…' });
+    return searchWeb(search);
+  };
+  let points: Point[] = [];
+  try {
+    const mustSearch = !body || own.sure === false || own.latest === true;
+    const found = mustSearch ? await web().catch((e) => (console.warn(`[assistant] search failed: ${(e as Error).message}`), [])) : [];
+    const pages = [...found, ...(await readLibraryPages(pickSources(context, topics)))];
+    save(row.id, { progress: 'Picking out quotes…' });
+    points = await quotes(model, context, `${search} ${topics.join(' ')}`, pages);
+    if (!points.length && !mustSearch) points = await quotes(model, context, search, await web());
+  } catch (e) {
+    console.warn(`[assistant] no sources for an answer: ${(e as Error).message}`);
+  }
+  if (!points.length) {
+    points = pickSources(context, topics, 3, LINK_SCORE).map((s) => ({ advice: '', quote: '', source: { url: s.url, title: s.title, who: s.who, publisher: s.publisher, readAt: '' } }));
+  }
+  reply(body || points.length ? 'advice' : 'none', body || (points.length ? '' : NO_ANSWER), points);
 }
 
 let running = false;
@@ -161,7 +203,7 @@ function kick(): void {
         if (!row) break;
         const own = store.getScreenplay(row.screenplay_id)?.doc.agentPrompts;
         await withAgentPrompts(own, () => withWaitListener((why) => save(row.id, { progress: why }), () => answer(row))).catch((e) =>
-          save(row.id, { status: 'failed', body: (e as Error).message, progress: '' }),
+          save(row.id, { status: 'failed', kind: 'other', body: (e as Error).message, progress: '' }),
         );
       }
     } finally {

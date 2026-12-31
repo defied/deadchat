@@ -9,8 +9,10 @@ export interface SourceText {
   title: string;
   who: string;
   publisher: string;
-  /** When DeadChat read the page. */
+  /** When DeadChat read the page ('' when it only links to it). */
   readAt: string;
+  /** True for the open web; otherwise a checked library page or a trade site. */
+  web?: boolean;
   text: string;
 }
 
@@ -23,6 +25,7 @@ export interface Sentence {
   at: number;
 }
 
+/** A quote with its source; just a link to the source when there is no quote. */
 export interface Point {
   advice: string;
   quote: string;
@@ -51,7 +54,7 @@ export function sentences(text: string): string[] {
 }
 
 /** The library pages that fit the question best. */
-export function pickSources(question: string, topics: readonly Topic[], max = 4): LibrarySource[] {
+export function pickSources(question: string, topics: readonly Topic[], max = 4, minScore = 0): LibrarySource[] {
   const q = new Set(terms(question));
   return LIBRARY.map((s) => {
     const words = new Set(terms(`${s.title} ${s.about} ${s.who}`));
@@ -61,7 +64,7 @@ export function pickSources(question: string, topics: readonly Topic[], max = 4)
     s.topics.forEach((t, i) => (score += topics.includes(t) ? (i === 0 ? 4 : 2.5) : 0));
     return { s, score };
   })
-    .filter((x) => x.score > 0)
+    .filter((x) => x.score > 0 && x.score >= minScore)
     .sort((a, b) => b.score - a.score)
     .slice(0, max)
     .map((x) => x.s);

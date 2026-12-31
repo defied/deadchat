@@ -1,13 +1,15 @@
-// The assistant chat. Ask it anything about making films: each recommendation
-// comes with the professional's own words and a link to where they said them.
+// The assistant chat. Ask it anything about making films: it answers from its
+// own knowledge (marked as such), then adds quotes and links from
+// professionals, and from the web when it had to search.
 // Now and then it asks what would make the screenplay section better; answers
 // go to Admin › Screenplay ideas.
 
 import { useEffect, useRef, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Clapperboard, ExternalLink, Lightbulb, Loader2, Send, Trash2, X } from 'lucide-react';
 import * as api from '../../api/screenplays';
-import type { AssistantMessage, AssistantState } from '../../api/screenplays';
+import type { AssistantMessage, AssistantPoint, AssistantState } from '../../api/screenplays';
 import { errorMessage } from '../ui';
 import { useCollab } from './collab';
 
@@ -37,7 +39,7 @@ export function AssistantButton({ screenplayId, tab }: { screenplayId: number; t
   const ask = q.data?.ask ?? null;
   return (
     <>
-      <button className={`btn btn-sm${open ? ' on' : ''}`} onClick={() => (open ? setOpen(false) : show())} title="Ask for filmmaking advice, with sources">
+      <button className={`btn btn-sm${open ? ' on' : ''}`} onClick={() => (open ? setOpen(false) : show())} title="Ask for filmmaking advice">
         <Clapperboard size={14} /> Assistant {ask && !open && <span className="sp-as-dot" aria-label="has a question for you" />}
       </button>
       {open && <Panel screenplayId={screenplayId} tab={tab} state={q.data} loadError={q.error} queryKey={key} onClose={() => setOpen(false)} />}
@@ -86,7 +88,7 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
 
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [messages.length, last?.status, last?.progress, state?.ask, idea]);
+  }, [messages.length, last?.status, last?.progress, last?.body, state?.ask, idea]);
 
   const run = async (fn: () => Promise<AssistantState>): Promise<boolean> => {
     setSending(true);
@@ -135,7 +137,7 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
       <div className="sp-comments-list" ref={list}>
         {!messages.length && (
           <div className="sp-as-intro">
-            <p>Ask about any part of making a film. Every recommendation is quoted from a working professional, with a link to check it.</p>
+            <p>Ask about any part of making a film. The assistant answers from what it knows, then looks for professionals who back it up, with links to check.</p>
             {EXAMPLES.map((x) => (
               <button key={x} className="sp-as-example" onClick={() => void send(x)} disabled={sending}>{x}</button>
             ))}
@@ -212,24 +214,49 @@ const webLink = (url: string) => (/^https?:\/\//i.test(url) ? url : undefined);
 
 function Message({ m, ideaSaved, onSaveIdea }: { m: AssistantMessage; ideaSaved: boolean; onSaveIdea: () => void }) {
   if (m.role === 'user') return <div className="sp-as-user">{m.body}</div>;
-  if (m.status === 'queued' || m.status === 'running') {
-    return <div className="sp-as-wait"><Loader2 size={13} className="spin" /> {m.progress || 'Thinking…'}</div>;
-  }
   if (m.status === 'failed') return <div className="sp-comments-error">{m.body}</div>;
+  const waiting = m.status !== 'done';
+  const own = !!m.body && (m.kind === 'advice' || m.kind === 'other');
+  const quoted = m.points.filter((p) => p.quote);
+  const links = m.points.filter((p) => !p.quote);
   return (
     <div className="sp-as-reply">
-      {m.body && <p>{m.body}</p>}
+      {own ? (
+        <div className="sp-as-own">
+          <small title="Written by the cinema model from its own knowledge. Check anything important.">The assistant’s own answer</small>
+          <ReactMarkdown allowedElements={['p', 'strong', 'em', 'ul', 'ol', 'li', 'br']} unwrapDisallowed>{m.body}</ReactMarkdown>
+        </div>
+      ) : (
+        m.body && <p>{m.body}</p>
+      )}
+      {waiting && <div className="sp-as-wait"><Loader2 size={13} className="spin" /> {m.progress || 'Thinking…'}</div>}
       {m.kind === 'idea' && !ideaSaved && <button className="btn btn-sm" onClick={onSaveIdea}><Lightbulb size={13} /> Save as an idea</button>}
-      {m.points.map((p, i) => (
+      {quoted.map((p, i) => (
         <div key={i} className="sp-as-point">
+          <small>{p.source.web ? 'From the web' : 'From the industry'}</small>
           <p>{p.advice}</p>
           <blockquote>“{p.quote}”</blockquote>
-          <a href={webLink(p.source.url)} target="_blank" rel="noopener noreferrer">
-            {p.source.title} <ExternalLink size={11} />
-          </a>
-          <small>{[p.source.who, p.source.publisher].filter(Boolean).join(' · ')} · read {day(p.source.readAt)}</small>
+          <SourceLink p={p} />
         </div>
       ))}
+      {links.length > 0 && (
+        <div className="sp-as-point">
+          <small>No quote found that answers this. Professionals on the subject:</small>
+          {links.map((p) => <SourceLink key={p.source.url} p={p} />)}
+        </div>
+      )}
+      {!waiting && m.kind === 'advice' && !m.points.length && <small className="field-hint">No source found for this one, so check it before you rely on it.</small>}
+    </div>
+  );
+}
+
+function SourceLink({ p }: { p: AssistantPoint }) {
+  return (
+    <div className="sp-as-source">
+      <a href={webLink(p.source.url)} target="_blank" rel="noopener noreferrer">
+        {p.source.title} <ExternalLink size={11} />
+      </a>
+      <small>{[p.source.who, p.source.publisher, p.source.readAt && `read ${day(p.source.readAt)}`].filter(Boolean).join(' · ')}</small>
     </div>
   );
 }

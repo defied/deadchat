@@ -72,7 +72,7 @@ export async function checkPublicUrl(raw: string): Promise<URL> {
 }
 
 /** fetch, following up to five redirects, each checked. */
-async function publicFetch(url: string): Promise<Response> {
+export async function publicFetch(url: string): Promise<Response> {
   let current = url;
   for (let hop = 0; hop < 6; hop++) {
     const u = await checkPublicUrl(current);

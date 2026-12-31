@@ -83,6 +83,9 @@ data:
   UFO_EXTRACT_MODEL: "qwen3.8:27b"
   UFO_EMBED_MODEL: "qwen3-embedding:0.6b"
   UFO_VISION_MODEL: "qwen3-vl:8b"
+  # The screenplay assistant's web search (searxng, below). Separate from SEARXNG_URL on purpose:
+  # setting that would also switch on web research for the Social Media personas.
+  ASSISTANT_SEARXNG_URL: "http://searxng:8080"
   # Object tracker for videos, in the cluster (CPU only; reads the same UFO volume).
   UFO_TRACKER_URL: "http://ufo-vision:8791"
 ---
@@ -724,3 +727,97 @@ spec:
       targetPort: 8791
   selector:
     app.kubernetes.io/name: ufo-vision
+---
+# Web search for the screenplay assistant. Reachable only inside the cluster; no API key and no
+# stored data. It asks public search engines, so it needs outbound internet.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: searxng-config
+  namespace: deadchat
+  labels:
+    app.kubernetes.io/name: searxng
+    app.kubernetes.io/part-of: deadchat
+data:
+  settings.yml: |
+    use_default_settings: true
+    general:
+      instance_name: DeadChat search
+    search:
+      # DeadChat reads results as JSON.
+      formats: [html, json]
+    server:
+      # Only DeadChat calls it, so no rate limiter. The secret key is made at start (SEARXNG_SECRET).
+      limiter: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: searxng
+  namespace: deadchat
+  labels:
+    app.kubernetes.io/name: searxng
+    app.kubernetes.io/part-of: deadchat
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: searxng
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: searxng
+    spec:
+      # Kubernetes would otherwise set SEARXNG_PORT to a URL, which SearXNG reads as its own port.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: searxng
+          image: docker.io/searxng/searxng:2026.12.29-7ec38c4a1
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args: ['export SEARXNG_SECRET="$(head -c 32 /dev/urandom | base64)"; exec /usr/local/searxng/entrypoint.sh']
+          env:
+            - name: GRANIAN_HOST
+              value: "0.0.0.0"
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: config
+              mountPath: /etc/searxng/settings.yml
+              subPath: settings.yml
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+      volumes:
+        - name: config
+          configMap:
+            name: searxng-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: searxng
+  namespace: deadchat
+  labels:
+    app.kubernetes.io/name: searxng
+    app.kubernetes.io/part-of: deadchat
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+  selector:
+    app.kubernetes.io/name: searxng
