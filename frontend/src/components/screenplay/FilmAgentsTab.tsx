@@ -57,7 +57,7 @@ function AgentCard({ agent: a, own, onChange }: { agent: FilmAgent; own?: string
           <p>{a.role}</p>
         </div>
         <span className="sp-grow" />
-        <span className="field-hint">{a.model === 'vision' ? 'Screenplay model, looking at photos' : a.model === 'cinema' ? 'Cinema model (ShotVL)' : 'Screenplay model'}</span>
+        <span className="field-hint">{a.model === 'vision' ? 'Screenplay model, looking at photos' : 'Screenplay model'}</span>
         {edited && (
           <button className="btn btn-sm" onClick={() => onChange('')} title="Go back to DeadChat's instructions">
             <RotateCcw size={13} /> Reset to default

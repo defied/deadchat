@@ -1,4 +1,4 @@
-// The screenplay assistant: only cinema models, only quotes that exist in a
+// The screenplay assistant: only quotes that exist in a
 // source that was read, never media, and improvement ideas kept for review.
 
 import { test, before, beforeEach } from 'node:test';
@@ -19,9 +19,10 @@ const store = require('../store') as typeof import('../store');
 const { emptyDoc } = require('../types') as typeof import('../types');
 const { updateMediaSettings } = require('../../media/settings') as typeof import('../../media/settings');
 const { LIBRARY, TOPICS, trustedPublisher } = require('./library') as typeof import('./library');
-const { isCinemaModel } = require('./cinemaModel') as typeof import('./cinemaModel');
 const p = require('./passages') as typeof import('./passages');
 const { sourceDeps } = require('./sources') as typeof import('./sources');
+const { calculate, wrongSums } = require('./calculator') as typeof import('./calculator');
+const { agentPrompt } = require('../agents') as typeof import('../agents');
 const a = require('./assistant') as typeof import('./assistant');
 const f = require('./feedback') as typeof import('./feedback');
 /* eslint-enable @typescript-eslint/no-require-imports */
@@ -97,19 +98,18 @@ test('questions find the right shelf', () => {
 });
 
 type Llm = typeof a.assistantDeps.llmJson;
-/** Answers each kind of call by what it's for. */
-const model = (o: { sort?: unknown; own?: unknown; points?: (user: string) => unknown }) => {
+/** Answers each kind of call by what it's for. `own` may be a list: one reply per call. */
+const model = (o: { own?: unknown; points?: (user: string) => unknown }) => {
   a.assistantDeps.llmJson = (async (system: string, user: string, opts: { model?: string }) => {
     calls.push({ model: opts?.model, user });
-    if (system.startsWith('You sort')) return o.sort ?? { kind: 'advice', topics: ['lighting'], search: 'night interior lighting' };
     if (system.includes('"points"')) return { points: o.points?.(user) ?? [] };
-    if (o.own instanceof Error) throw o.own;
-    return o.own ?? { answer: 'Pick one motivated source and let the rest fall off.', sure: true, latest: false };
+    const own = Array.isArray(o.own) ? o.own.shift() : o.own;
+    return { answer: 'Pick one motivated source and let the rest fall off.', sure: true, latest: false, topics: ['lighting'], search: 'night interior lighting', ...(own as object) };
   }) as unknown as Llm;
 };
 const fill = (user: string) => [{ advice: 'Keep the fill light low so shadows stay dark at night.', sentences: [refOf(user, 'keep the fill light low')] }];
 
-test('it answers from its own knowledge, then adds a quote copied word for word, using only the cinema model', async () => {
+test('it answers from its own knowledge, then adds a quote copied word for word, using the screenplay model', async () => {
   model({
     points: (user) => [
       { advice: 'Keep the fill light low so shadows stay dark at night (S3).', sentences: [refOf(user, 'keep the fill light low')] },
@@ -124,7 +124,7 @@ test('it answers from its own knowledge, then adds a quote copied word for word,
   assert.equal(m.points[0].quote, 'For a night interior, keep the fill light low so the shadows stay dark.');
   assert.ok(LIBRARY.some((s) => s.url === m.points[0].source.url && s.who === m.points[0].source.who));
   assert.doesNotMatch(m.points[0].advice, /S3/);
-  assert.deepEqual([...new Set(calls.map((c) => c.model))], ['shotvl:7b']);
+  assert.deepEqual([...new Set(calls.map((c) => c.model))], ['qwen3:30b']);
 });
 
 test('nothing to quote: its own answer still shows, with links to professionals on the subject', async () => {
@@ -173,26 +173,44 @@ test('links the model makes up are taken out of its answer', () => {
   assert.doesNotMatch(a.cleanAnswer('Go to https://fake.example now'), /fake/);
 });
 
-test('it never falls back to a model that isn’t made for cinema', async () => {
-  assert.ok(isCinemaModel('hf.co/Vchitect/ShotVL-7B:Q4_K_M'));
-  assert.ok(!isCinemaModel('qwen2.5vl:7b'));
-  for (const model of [null, 'qwen3:30b']) {
-    updateMediaSettings({ shotCheckModel: model });
-    const m = await ask('How do I light a night interior?');
-    assert.equal(m.status, 'failed');
-    assert.match(m.body, /cinema model/);
+test('no wording is refused: every question reaches the model, whose instructions carry the one limit', async () => {
+  sourceDeps.fetchPage = async () => Promise.reject(new Error('off'));
+  assert.match(agentPrompt('advisor'), /one limit: you do not create multimedia/);
+  model({});
+  for (const t of ["What's the wide angle equivalent in a 35mm anamorphic 1.6x?", 'Generate an image of a dark alley', 'How do I make a storyboard?']) {
+    const m = await ask(t);
+    assert.equal(m.kind, 'advice', t);
+    assert.match(m.body, /motivated source/);
   }
-  assert.equal(calls.length, 0);
 });
 
-test('asking for media gets a refusal, before any model is called', async () => {
-  for (const t of ['Generate an image of a dark alley', 'can you make me a short video of the chase?', 'Please create a storyboard', 'draw a picture of Maya']) {
-    assert.equal((await ask(t)).kind, 'media', t);
-  }
-  assert.equal(calls.length, 0);
-  for (const t of ['How do I make a storyboard?', 'How should I light a music video?', 'What makes a good poster?']) assert.ok(!a.asksForMedia(t), t);
-  replies = [{ kind: 'media' }];
-  assert.equal((await ask('I’d love to see Maya in the rain, show me')).kind, 'media');
+test('refusals from the earlier version are kept out of what the model reads', async () => {
+  db.prepare("INSERT INTO screenplay_assistant_messages (screenplay_id, user_id, role, kind, body) VALUES (?, 1, 'user', 'other', 'What lens?'), (?, 1, 'assistant', 'media', 'I don’t make images')").run(sp.id, sp.id);
+  model({ points: fill });
+  await ask('What lens should I use tonight?');
+  assert.match(calls[0].user, /THEM: What lens\?/);
+  assert.doesNotMatch(calls[0].user, /I don’t make images/);
+});
+
+test('math: the model sends sums to the calculator and answers with the results', async () => {
+  model({ own: [{ answer: 24, calc: '35 / 1.6' }, { answer: 22 }], points: fill });
+  assert.equal((await ask('What is a 35mm 1.6x anamorphic equivalent to?')).body, '22');
+  assert.match(calls[1].user, /35 \/ 1\.6 = 21\.875/);
+  model({ own: [{ answer: 'That is 90 * 24 = 3000.' }, { answer: 'Still 90 * 24 = 3000.' }], points: fill });
+  assert.match((await ask('How many frames?')).body, /Check the math above.*2160, not 3000/s);
+});
+
+test('small talk looks for no sources; an idea for the app can be saved', async () => {
+  model({ own: { answer: 'You’re welcome.', topics: [], search: '' } });
+  assert.deepEqual([(await ask('Thanks!')).kind, fetched.length, calls.length], ['other', 0, 1]);
+  model({ own: { answer: 'Good idea.', idea: true } });
+  assert.equal((await ask('The app should export to Word')).kind, 'idea');
+});
+
+test('the calculator does arithmetic and nothing else', () => {
+  for (const [x, v] of [['35 / 1.6', 21.875], ['35mm ÷ 1.6', 21.875], ['2 * atan(36 / (2 * 50))', 39.5978], ['-2^2 + (1,000 - 1)', 995], ['24 x 60 x 90 = ?', 129600], ['sqrt(16) % 3', 1], ['2 ** 3', 8]] as const) assert.equal(calculate(x), v, x);
+  for (const x of ['', '1 / 0', 'process.exit()', 'constructor(1)', '2 +', '(1', '1 2', 'x'.repeat(300)]) assert.equal(calculate(x), null, x);
+  assert.deepEqual(wrongSums('35 / 1.6 = 24, 35mm ÷ 1.6 = 22mm, 1,440 x 2 = 2,880, $500 + $250 = $750'), ['35 / 1.6 = 21.88, not 24']);
 });
 
 test('pages are read once and kept; a failed page is not retried at once, and older text still serves', async () => {

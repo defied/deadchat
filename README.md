@@ -201,12 +201,13 @@ Music needs the ACE-Step checkpoint on the GPU box: `ace_step_v1_3.5b.safetensor
 
 **Assistant** in the screenplay header answers filmmaking questions and collects ideas for improving the section. View access is enough, and each member's chat is private to them.
 
-- **Cinema models only.** It runs on the cinematography model in **Admin → Media** (ShotVL) and refuses to use anything else. The accepted families are in `backend/src/services/screenplay/assistant/cinemaModel.ts`.
+- **Model.** It runs on the screenplay model from **Admin → Media** (the active chat model when none is set), instructed as a film professional.
 - **Its own answer first**, from what the model knows, labelled as its own.
 - **Then who backs it up.** DeadChat opens pages by or with working professionals (`assistant/library.ts`), numbers their sentences, and the model can only point at those, so a quote is always copied from the page. With nothing to quote, it links the professionals on the subject.
 - **Web search** when the question is about something recent, the model isn't sure, or the library has nothing: guild and trade sites first, then the search engine's order. It uses the in-cluster SearXNG (`ASSISTANT_SEARXNG_URL`), or the Social Media research provider. PDFs aren't read.
 - **Shop sidebar.** Books, audiobooks and courses that fit the question, from a hand-checked list (`assistant/shelf.ts`), open beside the chat. Links earn a commission once the affiliate ids are filled in under **Admin → Screenplay ideas**, and are then marked "Paid link"; without an id they're plain links. Commission never affects what is picked. Book ratings come from Open Library, weekly.
-- **No media.** It has no tools and turns down requests for images, video or audio.
+- **One limit: it creates no multimedia.** That is in its instructions (the "Cinema advisor" film agent); nothing filters questions by their wording, and it has no tool to make media with. Otherwise it answers what it's asked, including math and recommendations.
+- **Calculator.** The model can send sums to a general calculator (`assistant/calculator.ts`) and writes its answer from the results. Wrong sums in an answer are sent back once, then flagged.
 - **Ideas.** It asks each member for one a day after they start, then at most every two weeks. Review them in **Admin → Screenplay ideas** ("Copy for Claude" gives Markdown), or with an admin's API token: `GET /v1/screenplay-feedback?status=new&format=md` and `PATCH /v1/screenplay-feedback/:id` with `{status, note}`.
 
 ## Medical cases
