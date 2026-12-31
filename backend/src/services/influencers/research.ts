@@ -68,11 +68,11 @@ export interface SearchResult {
   publishedAt?: string;
 }
 
-/** Web/news search via SearXNG (preferred, self-hosted) or Brave Search. `anyTime` looks beyond recent news. */
-export async function webSearch(query: string, count = 10, opts: { anyTime?: boolean } = {}): Promise<SearchResult[]> {
-  const s = getResearchSettings();
-  if (s.searxngUrl) {
-    const u = new URL(`${s.searxngUrl}/search`);
+/** Web/news search via SearXNG (preferred, self-hosted) or Brave Search. `anyTime` looks beyond recent news; `searxngUrl` uses that server. */
+export async function webSearch(query: string, count = 10, opts: { anyTime?: boolean; searxngUrl?: string } = {}): Promise<SearchResult[]> {
+  const searxng = opts.searxngUrl || getResearchSettings().searxngUrl;
+  if (searxng) {
+    const u = new URL(`${searxng}/search`);
     u.searchParams.set('q', query);
     u.searchParams.set('format', 'json');
     u.searchParams.set('categories', opts.anyTime ? 'general' : 'news,general');

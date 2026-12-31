@@ -33,6 +33,7 @@ const PAGE = [
   'We ate lunch on the backlot every day that summer and nobody complained about the food. The caterers were from Ohio and they knew their business very well.',
 ].join('\n').padEnd(500, ' ');
 
+const realFetchPage = sourceDeps.fetchPage;
 let sp: ReturnType<typeof store.createScreenplay>;
 let calls: Array<{ model?: string; user: string }> = [];
 let replies: unknown[] = [];
@@ -53,10 +54,10 @@ beforeEach(() => {
     calls.push({ model: o?.model, user });
     return replies.shift() ?? {};
   }) as unknown as typeof a.assistantDeps.llmJson;
-  sourceDeps.researchConfigured = () => false;
+  sourceDeps.canSearch = () => false;
   sourceDeps.fetchPage = async (url) => {
     fetched.push(url);
-    return { url, domain: '', title: 'T', text: PAGE };
+    return { url, title: 'T', text: PAGE };
   };
 });
 
@@ -95,36 +96,81 @@ test('questions find the right shelf', () => {
   assert.ok(top('should I use a dolly or a gimbal').includes('camera movement'));
 });
 
-test('an answer quotes the page word for word, with its source, using only the cinema model', async () => {
-  replies = [{ kind: 'advice', topics: ['lighting'], search: 'night interior lighting' }];
-  const base = a.assistantDeps.llmJson;
-  a.assistantDeps.llmJson = (async (s: string, user: string, o: { model?: string }) => {
-    const r = await base(s, user, o as never);
-    return user.startsWith('QUESTION') ? { points: [
+type Llm = typeof a.assistantDeps.llmJson;
+/** Answers each kind of call by what it's for. */
+const model = (o: { sort?: unknown; own?: unknown; points?: (user: string) => unknown }) => {
+  a.assistantDeps.llmJson = (async (system: string, user: string, opts: { model?: string }) => {
+    calls.push({ model: opts?.model, user });
+    if (system.startsWith('You sort')) return o.sort ?? { kind: 'advice', topics: ['lighting'], search: 'night interior lighting' };
+    if (system.includes('"points"')) return { points: o.points?.(user) ?? [] };
+    if (o.own instanceof Error) throw o.own;
+    return o.own ?? { answer: 'Pick one motivated source and let the rest fall off.', sure: true, latest: false };
+  }) as unknown as Llm;
+};
+const fill = (user: string) => [{ advice: 'Keep the fill light low so shadows stay dark at night.', sentences: [refOf(user, 'keep the fill light low')] }];
+
+test('it answers from its own knowledge, then adds a quote copied word for word, using only the cinema model', async () => {
+  model({
+    points: (user) => [
       { advice: 'Keep the fill light low so shadows stay dark at night (S3).', sentences: [refOf(user, 'keep the fill light low')] },
       { advice: 'Use a 5600K HMI through silk.', sentences: ['S99'] },
       { advice: 'Hire a gaffer early.', sentences: [refOf(user, 'keep the fill light low')] },
-    ] } : r;
-  }) as unknown as typeof a.assistantDeps.llmJson;
+    ],
+  });
   const m = await ask('How do I light a night interior?');
   assert.equal(m.kind, 'advice');
+  assert.equal(m.body, 'Pick one motivated source and let the rest fall off.');
   assert.equal(m.points.length, 1, 'the made-up reference and the unrelated claim are dropped');
   assert.equal(m.points[0].quote, 'For a night interior, keep the fill light low so the shadows stay dark.');
-  assert.ok(PAGE.includes(m.points[0].quote));
   assert.ok(LIBRARY.some((s) => s.url === m.points[0].source.url && s.who === m.points[0].source.who));
   assert.doesNotMatch(m.points[0].advice, /S3/);
   assert.deepEqual([...new Set(calls.map((c) => c.model))], ['shotvl:7b']);
 });
 
-test('no source, no advice: it says so instead of guessing', async () => {
+test('nothing to quote: its own answer still shows, with links to professionals on the subject', async () => {
   sourceDeps.fetchPage = async () => {
     throw new Error('HTTP 403');
   };
-  replies = [{ kind: 'advice', topics: ['lighting'], search: 'x' }];
+  model({});
   const m = await ask('How do I light a night interior?');
-  assert.equal(m.kind, 'none');
-  assert.equal(m.points.length, 0);
-  assert.equal(calls.length, 1, 'the model is never asked to answer without sources');
+  assert.match(m.body, /motivated source/);
+  assert.ok(m.points.length > 0 && m.points.every((x) => x.quote === '' && x.source.readAt === '' && LIBRARY.some((s) => s.url === x.source.url)));
+});
+
+test('it searches the web for recent things, when unsure, and when the library has no quote; not otherwise', async () => {
+  let searches = 0;
+  sourceDeps.canSearch = () => true;
+  sourceDeps.webSearch = async () => {
+    searches++;
+    return [{ url: 'https://blog.example/night', title: 'Night', snippet: '', domain: '' }];
+  };
+  model({ points: fill });
+  await ask('How do I light a night interior?');
+  assert.equal(searches, 0);
+  for (const own of [{ answer: 'x', sure: false }, { answer: 'x', sure: true, latest: true }]) {
+    searches = 0;
+    a.clearMessages(sp.id, 1);
+    model({ own, points: fill });
+    const m = await ask('How do I light a night interior?');
+    assert.equal(searches, 1);
+    assert.equal(m.points[0].source.web, true);
+    assert.equal(m.points[0].source.publisher, 'blog.example');
+  }
+  searches = 0;
+  a.clearMessages(sp.id, 1);
+  model({});
+  await ask('How do I light a night interior?');
+  assert.equal(searches, 1);
+  sourceDeps.webSearch = async () => {
+    throw new Error('SearXNG 500');
+  };
+  model({ own: { answer: 'Still here.', sure: false } });
+  assert.equal((await ask('How do I light a night interior?')).body, 'Still here.', 'a failed search never costs the answer');
+});
+
+test('links the model makes up are taken out of its answer', () => {
+  assert.equal(a.cleanAnswer('See [this guide](https://fake.example/x) first. ![p](http://e.example/p.png)'), 'See this guide first. p');
+  assert.doesNotMatch(a.cleanAnswer('Go to https://fake.example now'), /fake/);
 });
 
 test('it never falls back to a model that isn’t made for cinema', async () => {
@@ -151,27 +197,32 @@ test('asking for media gets a refusal, before any model is called', async () => 
 
 test('pages are read once and kept; a failed page is not retried at once, and older text still serves', async () => {
   const url = LIBRARY[0].url;
-  const { readSources } = require('./sources') as typeof import('./sources'); // eslint-disable-line @typescript-eslint/no-require-imports
-  await readSources([LIBRARY[0]], '');
-  await readSources([LIBRARY[0]], '');
+  const { readLibraryPages } = require('./sources') as typeof import('./sources'); // eslint-disable-line @typescript-eslint/no-require-imports
+  await readLibraryPages([LIBRARY[0]]);
+  await readLibraryPages([LIBRARY[0]]);
   assert.equal(fetched.length, 1);
   db.prepare("UPDATE screenplay_source_pages SET checked_at = datetime('now', '-40 days')").run();
   sourceDeps.fetchPage = async (u) => {
     fetched.push(u);
     throw new Error('down');
   };
-  assert.equal((await readSources([LIBRARY[0]], ''))[0].url, url);
-  assert.equal((await readSources([LIBRARY[0]], '')).length, 1);
+  assert.equal((await readLibraryPages([LIBRARY[0]]))[0].url, url);
+  assert.equal((await readLibraryPages([LIBRARY[0]])).length, 1);
   assert.equal(fetched.length, 2);
 });
 
-test('web search only adds trusted sites, and not ones that redirect away', async () => {
-  const { readSources } = require('./sources') as typeof import('./sources'); // eslint-disable-line @typescript-eslint/no-require-imports
-  sourceDeps.researchConfigured = () => true;
+test('web results: trade sites first, then by rank; no video sites, PDFs or trade pages that moved away', async () => {
+  const { searchWeb } = require('./sources') as typeof import('./sources'); // eslint-disable-line @typescript-eslint/no-require-imports
   const hit = (url: string) => ({ url, title: 'Hit', snippet: '', domain: '' });
-  sourceDeps.webSearch = async () => [hit('https://randomblog.example/tips'), hit('https://www.dga.org/good'), hit('https://theasc.com/moved')];
-  sourceDeps.fetchPage = async (u) => ({ url: u.includes('moved') ? 'https://spam.example/' : u, domain: '', title: 'Page', text: PAGE });
-  assert.deepEqual((await readSources([], 'night')).map((s) => s.url), ['https://www.dga.org/good']);
+  sourceDeps.canSearch = () => true;
+  sourceDeps.webSearch = async () => ['https://one.example/a', 'https://www.youtube.com/watch?v=1', 'https://two.example/b.pdf', 'https://www.dga.org/good', 'https://theasc.com/moved', 'https://two.example/c'].map(hit);
+  sourceDeps.fetchPage = async (u) => ({ url: u.includes('moved') ? 'https://spam.example/' : u, title: 'Page', text: PAGE });
+  const got = await searchWeb('night');
+  assert.deepEqual(got.map((s) => [s.url, !!s.web]), [['https://www.dga.org/good', false], ['https://one.example/a', true], ['https://two.example/c', true]]);
+});
+
+test('a web page inside the private network is never opened', async () => {
+  await assert.rejects(realFetchPage('http://127.0.0.1:1/x', 100), /private network/);
 });
 
 test('improvement ideas: asked now and then, stored, reviewed, and kept when the screenplay goes', () => {

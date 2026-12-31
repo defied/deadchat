@@ -202,7 +202,9 @@ Music needs the ACE-Step checkpoint on the GPU box: `ace_step_v1_3.5b.safetensor
 **Assistant** in the screenplay header answers filmmaking questions and collects ideas for improving the section. View access is enough, and each member's chat is private to them.
 
 - **Cinema models only.** It runs on the cinematography model in **Admin → Media** (ShotVL) and refuses to use anything else. The accepted families are in `backend/src/services/screenplay/assistant/cinemaModel.ts`.
-- **Sourced.** DeadChat opens pages by or with working professionals (`assistant/library.ts`), numbers their sentences, and the model can only point at those. The quote shown is copied from the page, never written by the model. Advice with no sentence behind it is dropped, and with no source it says so. With a search provider set (Social Media → research settings) it also searches trusted trade sites. PDFs aren't read.
+- **Its own answer first**, from what the model knows, labelled as its own.
+- **Then who backs it up.** DeadChat opens pages by or with working professionals (`assistant/library.ts`), numbers their sentences, and the model can only point at those, so a quote is always copied from the page. With nothing to quote, it links the professionals on the subject.
+- **Web search** when the question is about something recent, the model isn't sure, or the library has nothing: guild and trade sites first, then the search engine's order. It uses the in-cluster SearXNG (`ASSISTANT_SEARXNG_URL`), or the Social Media research provider. PDFs aren't read.
 - **No media.** It has no tools and turns down requests for images, video or audio.
 - **Ideas.** It asks each member for one a day after they start, then at most every two weeks. Review them in **Admin → Screenplay ideas** ("Copy for Claude" gives Markdown), or with an admin's API token: `GET /v1/screenplay-feedback?status=new&format=md` and `PATCH /v1/screenplay-feedback/:id` with `{status, note}`.
 

@@ -863,17 +863,18 @@ export async function answerSuggestions(id: number, ids: number[], accepted: boo
 
 // ── the assistant: filmmaking advice with its sources, and improvement ideas ─
 
+/** A quote with its source, or (no quote) a link to a professional on the subject. */
 export interface AssistantPoint {
   advice: string;
   /** The source's own words, copied from the page. */
   quote: string;
-  source: { url: string; title: string; who: string; publisher: string; readAt: string };
+  source: { url: string; title: string; who: string; publisher: string; readAt: string; web?: boolean };
 }
 
 export interface AssistantMessage {
   id: number;
   role: 'user' | 'assistant';
-  /** none: no professional source answers it. media: asked for media, which it never makes. idea: sounds like an idea for DeadChat. */
+  /** advice: `body` is the model's own answer, `points` what backs it up. none: no answer. media: asked for media, which it never makes. idea: sounds like an idea for DeadChat. */
   kind: 'advice' | 'none' | 'media' | 'idea' | 'other';
   body: string;
   points: AssistantPoint[];
