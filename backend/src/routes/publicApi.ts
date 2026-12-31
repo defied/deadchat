@@ -19,6 +19,8 @@ import { gpuPriority } from '../services/gpuPriority';
 import { gpuFetch, GpuPausedError, pauseFor, whenRunning } from '../services/gpuPauseState';
 import { sendPaused } from '../middleware/holdWhilePaused';
 
+import { feedbackMarkdown, listFeedback, updateFeedback } from '../services/screenplay/assistant/feedback';
+
 const router = Router();
 const auth = authenticateApiToken;
 
@@ -493,6 +495,24 @@ router.post('/v1/completions', auth, gpuPriority, toOpenAiBackend('/completions'
 router.post('/v1/embeddings', auth, gpuPriority, toOpenAiBackend('/embeddings'), byModel, (req, res) => {
   proxyJson('/v1/embeddings', 'POST', req.body, res, true);
 });
+
+// Improvement ideas for the screenplay section, so Claude can review them with an admin's token:
+//   GET /v1/screenplay-feedback?status=new[&format=md]   PATCH /v1/screenplay-feedback/:id {status, note}
+const feedbackRoute = (fn: (req: Request, res: Response) => void) => (req: Request, res: Response) => {
+  try {
+    fn(req, res);
+  } catch (e) {
+    res.status((e as { status?: number }).status ?? 500).json({ error: (e as Error).message });
+  }
+};
+router.get('/v1/screenplay-feedback', auth, adminOnly, feedbackRoute((req, res) => {
+  const list = listFeedback(typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined);
+  if (req.query.format === 'md') res.type('text/markdown').send(feedbackMarkdown(list));
+  else res.json({ feedback: list });
+}));
+router.patch('/v1/screenplay-feedback/:id', auth, adminOnly, feedbackRoute((req, res) => {
+  res.json({ feedback: updateFeedback(Number(req.params.id), req.body ?? {}) });
+}));
 
 // ========== Admin (API token + admin role) ==========
 // These mirror /api/admin/model-settings and /api/ollama/models but accept

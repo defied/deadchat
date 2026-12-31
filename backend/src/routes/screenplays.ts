@@ -17,6 +17,9 @@ import { markApplied, reviewState, setAccepted, startReview } from '../services/
 import { answerSuggestions, breakdownState, startBreakdown } from '../services/screenplay/breakdown';
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
+import { askAssistant, clearMessages, listMessages } from '../services/screenplay/assistant/assistant';
+import { addFeedback, dueQuestion, feedbackMarkdown, listFeedback, putOff, updateFeedback } from '../services/screenplay/assistant/feedback';
+import { adminOnly } from '../middleware/adminOnly';
 import { cleanSetup } from '../services/screenplay/cinema';
 import { addExample, generateFrame, retrim } from '../services/screenplay/examples/examples';
 import { activeFinds, createFind, findMore, getFind, keepFound, latestFind, ownQueries, propTarget } from '../services/screenplay/finds/finder';
@@ -328,6 +331,15 @@ router.get('/members', (req, res) => wrap(res, () => ({ members: shareableMember
 // The film agents and their default instructions (the Film agents tab).
 router.get('/agents', (_req, res) => wrap(res, () => ({ agents: listAgents() })));
 
+// Improvement ideas from the assistant chat, for admins to review.
+router.get('/feedback', adminOnly, (req, res) =>
+  wrap(res, () => {
+    const list = listFeedback(str(req.query.status, 20) || undefined);
+    return { feedback: list, markdown: feedbackMarkdown(list) };
+  }),
+);
+router.patch('/feedback/:fid', adminOnly, (req, res) => wrap(res, () => ({ feedback: updateFeedback(Number(req.params.fid), req.body ?? {}) })));
+
 router.post('/', (req, res) =>
   wrap(res, () => {
     const title = (str(req.body?.title, 200) ?? '').trim() || 'Untitled screenplay';
@@ -458,6 +470,48 @@ router.patch('/:id/review/notes/:nid', owned, (req, res) =>
     if (typeof req.body?.accepted !== 'boolean') throw new Error('accepted is required');
     setAccepted(sp(res).id, Number(req.params.nid), req.user!.id, req.body.accepted);
     return reviewState(sp(res).id);
+  }),
+);
+
+// The assistant chat: filmmaking advice with its sources, and improvement
+// ideas. Each member has their own; view access is enough, since nothing
+// here changes the screenplay.
+const viewers = (_req: Request, res: Response, next: NextFunction): void => {
+  res.locals.viewEnough = true;
+  next();
+};
+const assistantState = (req: Request, res: Response) => ({
+  messages: listMessages(sp(res).id, req.user!.id),
+  ask: dueQuestion(req.user!.id, str(req.query.tab, 40) ?? ''),
+});
+
+router.get('/:id/assistant', owned, (req, res) => wrap(res, () => assistantState(req, res)));
+
+router.post('/:id/assistant', viewers, owned, (req, res) =>
+  wrap(res, () => {
+    askAssistant(sp(res).id, req.user!.id, req.body?.text);
+    return assistantState(req, res);
+  }),
+);
+
+router.delete('/:id/assistant', viewers, owned, (req, res) =>
+  wrap(res, () => {
+    clearMessages(sp(res).id, req.user!.id);
+    return assistantState(req, res);
+  }),
+);
+
+router.post('/:id/assistant/feedback', viewers, owned, (req, res) =>
+  wrap(res, () => {
+    addFeedback(req.user!.id, sp(res).id, req.body ?? {});
+    return assistantState(req, res);
+  }),
+);
+
+router.post('/:id/assistant/not-now', viewers, owned, (req, res) =>
+  wrap(res, () => {
+    putOff(req.user!.id);
+    return assistantState(req, res);
   }),
 );
 

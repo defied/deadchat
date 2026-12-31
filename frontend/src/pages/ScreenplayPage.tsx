@@ -50,6 +50,7 @@ import { useScreenplay } from '../components/screenplay/useScreenplay';
 import { ScreenplayShareDialog } from '../components/screenplay/ShareDialog';
 import { ReadOnlyContext } from '../components/screenplay/access';
 import { CollabProvider, CommentsButton, PresenceAvatars } from '../components/screenplay/collab';
+import { AssistantButton } from '../components/screenplay/Assistant';
 import { ReviewButton, ReviewProvider } from '../components/screenplay/ScriptReview';
 import { useAuth } from '../hooks/useAuth';
 import { ELEMENTS, download, lockScenes, pageStarts, scenesLocked, parseFdx, parseFountain, printHtml, toFdx, toFountain } from '../components/screenplay/format';
@@ -197,6 +198,7 @@ export function ScreenplayPage() {
         <PresenceAvatars />
         <ReviewButton onScript={() => tab !== 'script' && navigate(`/screenplays/${id}/script`)} />
         <CommentsButton />
+        <AssistantButton screenplayId={id} tab={tab} />
         {isOwner ? (
           <button className="btn btn-sm" onClick={() => setSharing(true)} title="Share with other members">
             <Share2 size={14} /> {shareCount ? `Shared · ${shareCount}` : 'Share'}

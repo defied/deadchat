@@ -197,6 +197,15 @@ Meta tokens are renewed automatically about once a week (they expire after 60 da
 
 Music needs the ACE-Step checkpoint on the GPU box: `ace_step_v1_3.5b.safetensors` in `ComfyUI/models/checkpoints` (from Comfy-Org/ACE-Step_ComfyUI_repackaged).
 
+### Assistant
+
+**Assistant** in the screenplay header answers filmmaking questions and collects ideas for improving the section. View access is enough, and each member's chat is private to them.
+
+- **Cinema models only.** It runs on the cinematography model in **Admin → Media** (ShotVL) and refuses to use anything else. The accepted families are in `backend/src/services/screenplay/assistant/cinemaModel.ts`.
+- **Sourced.** DeadChat opens pages by or with working professionals (`assistant/library.ts`), numbers their sentences, and the model can only point at those. The quote shown is copied from the page, never written by the model. Advice with no sentence behind it is dropped, and with no source it says so. With a search provider set (Social Media → research settings) it also searches trusted trade sites. PDFs aren't read.
+- **No media.** It has no tools and turns down requests for images, video or audio.
+- **Ideas.** It asks each member for one a day after they start, then at most every two weeks. Review them in **Admin → Screenplay ideas** ("Copy for Claude" gives Markdown), or with an admin's API token: `GET /v1/screenplay-feedback?status=new&format=md` and `PATCH /v1/screenplay-feedback/:id` with `{status, note}`.
+
 ## Medical cases
 
 **Create → Medical cases** brings a case's evidence together and presents it with drill-down.

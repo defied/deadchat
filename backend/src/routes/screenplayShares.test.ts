@@ -173,3 +173,31 @@ test('screenplay rooms: who is here, and saves reach everyone else', async () =>
   a.ws.close();
   c.ws.close();
 });
+
+test('the assistant: a viewer has their own private chat; only admins read the ideas, in the app or with a token', async () => {
+  const owner = mk('as-owner');
+  const viewer = mk('as-viewer');
+  const stranger = mk('as-stranger');
+  const admin = mk('as-admin', 'admin');
+  const { body } = await call(owner, 'POST', '/api/screenplays', { title: 'Night Bus' });
+  const id = body.screenplay.id as number;
+  await call(owner, 'PUT', `/api/screenplays/${id}/shares/${viewer.id}`, { access: 'viewer' });
+
+  const asked = await call(viewer, 'POST', `/api/screenplays/${id}/assistant?tab=script`, { text: 'Generate an image of a bus' });
+  assert.equal(asked.status, 200);
+  assert.equal(asked.body.messages.length, 2);
+  assert.equal(asked.body.messages[1].kind, 'media');
+  assert.equal((await call(owner, 'GET', `/api/screenplays/${id}/assistant`)).body.messages.length, 0);
+  assert.equal((await call(stranger, 'GET', `/api/screenplays/${id}/assistant`)).status, 404);
+  assert.equal((await call(viewer, 'POST', `/api/screenplays/${id}/assistant/feedback`, { body: 'Bigger type', tab: 'script' })).status, 200);
+
+  assert.equal((await call(viewer, 'GET', '/api/screenplays/feedback')).status, 403);
+  assert.equal((await call(viewer, 'PATCH', '/api/screenplays/feedback/1', { status: 'done' })).status, 403);
+  const ideas = await call(admin, 'GET', '/api/screenplays/feedback?status=new');
+  assert.equal(ideas.body.feedback[0].body, 'Bigger type');
+  const token = (u: { id: number }) => ({ auth: `Bearer ${createToken(u.id, 't').token}` });
+  assert.equal((await call(token(viewer), 'GET', '/v1/screenplay-feedback')).status, 403);
+  const viaApi = await call(token(admin), 'PATCH', `/v1/screenplay-feedback/${ideas.body.feedback[0].id}`, { status: 'planned' });
+  assert.equal(viaApi.body.feedback.status, 'planned');
+  assert.equal((await call(token(admin), 'GET', '/v1/screenplay-feedback?status=bogus')).status, 400);
+});
