@@ -206,8 +206,8 @@ test('refusals from the earlier version are kept out of what the model reads', a
 });
 
 test('math: the model sends sums to the calculator and answers with the results', async () => {
-  model({ own: [{ answer: 'About 24mm.', calc: ['35 / 1.6'] }, { answer: 'About 22mm.' }], points: fill });
-  assert.equal((await ask('What is a 35mm 1.6x anamorphic equivalent to?')).body, 'About 22mm.');
+  model({ own: [{ answer: 24, calc: '35 / 1.6' }, { answer: 22 }], points: fill });
+  assert.equal((await ask('What is a 35mm 1.6x anamorphic equivalent to?')).body, '22');
   assert.match(calls[1].user, /35 \/ 1\.6 = 21\.875/);
   model({ own: [{ answer: 'That is 90 * 24 = 3000.' }, { answer: 'Still 90 * 24 = 3000.' }], points: fill });
   assert.match((await ask('How many frames?')).body, /Check the math above.*2160, not 3000/s);

@@ -117,7 +117,8 @@ export function askAssistant(screenplayId: number, userId: number, input: unknow
 
 /** Links and picture markup have no place in the model's own words: it can't know that an address is real. */
 export const cleanAnswer = (v: unknown): string =>
-  asString(v, 2500)
+  // ShotVL sometimes answers a sum with a bare number.
+  asString(typeof v === 'number' ? String(v) : v, 2500)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(?:https?:\/\/|www\.)\S+/gi, '')
     .trim();

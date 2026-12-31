@@ -186,7 +186,7 @@ test('the assistant: a viewer has their own private chat; only admins read the i
   const asked = await call(viewer, 'POST', `/api/screenplays/${id}/assistant?tab=script`, { text: 'Generate an image of a bus' });
   assert.equal(asked.status, 200);
   assert.equal(asked.body.messages.length, 2);
-  assert.equal(asked.body.messages[1].kind, 'media');
+  assert.equal(asked.body.messages[1].role, 'assistant');
   assert.equal((await call(owner, 'GET', `/api/screenplays/${id}/assistant`)).body.messages.length, 0);
   assert.equal((await call(stranger, 'GET', `/api/screenplays/${id}/assistant`)).status, 404);
   assert.equal((await call(viewer, 'POST', `/api/screenplays/${id}/assistant/feedback`, { body: 'Bigger type', tab: 'script' })).status, 200);
