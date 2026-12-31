@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Copy } from 'lucide-react';
 import * as api from '../../api/screenplays';
 import type { IdeaStatus, ScreenplayIdea } from '../../api/screenplays';
+import { ShelfSettingsForm } from './ShelfSettingsForm';
 import { Alert, EmptyState, Loading, errorMessage } from '../ui';
 
 const LABEL: Record<IdeaStatus, string> = { new: 'New', planned: 'Planned', done: 'Done', declined: 'Declined' };
@@ -75,6 +76,7 @@ export function ScreenplayIdeasPanel() {
           </section>
         ))
       )}
+      <ShelfSettingsForm />
     </div>
   );
 }

@@ -18,6 +18,7 @@ import { answerSuggestions, breakdownState, startBreakdown } from '../services/s
 import { accessTo, atLeast, listShares, ownerName, removeShare, setShare, shareableMembers, shareCounts, sharedWith, type Access } from '../services/screenplay/shares';
 import { AGENT_IDS, enterAgentPrompts, listAgents } from '../services/screenplay/agents';
 import { askAssistant, clearMessages, listMessages } from '../services/screenplay/assistant/assistant';
+import { getShelfSettings, shelfFor, updateShelfSettings } from '../services/screenplay/assistant/shelf';
 import { addFeedback, dueQuestion, feedbackMarkdown, listFeedback, putOff, updateFeedback } from '../services/screenplay/assistant/feedback';
 import { adminOnly } from '../middleware/adminOnly';
 import { cleanSetup } from '../services/screenplay/cinema';
@@ -340,6 +341,10 @@ router.get('/feedback', adminOnly, (req, res) =>
 );
 router.patch('/feedback/:fid', adminOnly, (req, res) => wrap(res, () => ({ feedback: updateFeedback(Number(req.params.fid), req.body ?? {}) })));
 
+// The affiliate ids behind the assistant's shop sidebar.
+router.get('/shelf-settings', adminOnly, (_req, res) => wrap(res, () => ({ settings: getShelfSettings() })));
+router.put('/shelf-settings', adminOnly, (req, res) => wrap(res, () => ({ settings: updateShelfSettings(req.body ?? {}) })));
+
 router.post('/', (req, res) =>
   wrap(res, () => {
     const title = (str(req.body?.title, 200) ?? '').trim() || 'Untitled screenplay';
@@ -483,6 +488,7 @@ const viewers = (_req: Request, res: Response, next: NextFunction): void => {
 const assistantState = (req: Request, res: Response) => ({
   messages: listMessages(sp(res).id, req.user!.id),
   ask: dueQuestion(req.user!.id, str(req.query.tab, 40) ?? ''),
+  shelf: shelfFor(sp(res).id, req.user!.id),
 });
 
 router.get('/:id/assistant', owned, (req, res) => wrap(res, () => assistantState(req, res)));

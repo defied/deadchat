@@ -7,11 +7,12 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Clapperboard, ExternalLink, Lightbulb, Loader2, Send, Trash2, X } from 'lucide-react';
+import { Clapperboard, ExternalLink, Lightbulb, Loader2, Send, ShoppingBag, Trash2, X } from 'lucide-react';
 import * as api from '../../api/screenplays';
 import type { AssistantMessage, AssistantPoint, AssistantState } from '../../api/screenplays';
 import { errorMessage } from '../ui';
 import { useCollab } from './collab';
+import { ShopShelf, shelfHidden, setShelfHidden } from './ShopShelf';
 
 const EXAMPLES = ['How do I light a night interior?', 'How can I make each character sound different?', 'When should the camera move?'];
 
@@ -81,6 +82,7 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
   const [idea, setIdea] = useState(false);
   const [thanks, setThanks] = useState(false);
   const [savedIdeas, setSavedIdeas] = useState<number[]>([]);
+  const [shop, setShop] = useState(() => !shelfHidden());
   const list = useRef<HTMLDivElement | null>(null);
   const messages = state?.messages ?? [];
   const busy = answering(state);
@@ -117,11 +119,23 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
     return ok;
   };
 
+  const showShop = (on: boolean) => {
+    setShelfHidden(!on);
+    setShop(on);
+  };
+
   return (
+    <>
+    {shop && state?.shelf && <ShopShelf shelf={state.shelf} onClose={() => showShop(false)} />}
     <aside className="sp-comments sp-as" aria-label="Assistant">
       <div className="sp-comments-head">
         <Clapperboard size={15} /> <strong>Assistant</strong>
         <span className="sp-grow" />
+        {state?.shelf && (
+          <button className={`icon-btn${shop ? ' on' : ''}`} title={shop ? 'Hide books and courses' : 'Books and courses to buy'} aria-pressed={shop} onClick={() => showShop(!shop)}>
+            <ShoppingBag size={15} />
+          </button>
+        )}
         <button className="icon-btn" title="Suggest an improvement to the screenplay section" onClick={() => { setIdea(true); setThanks(false); }}>
           <Lightbulb size={15} />
         </button>
@@ -190,6 +204,7 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
         </button>
       </form>
     </aside>
+    </>
   );
 }
 

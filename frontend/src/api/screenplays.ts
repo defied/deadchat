@@ -887,6 +887,44 @@ export interface AssistantState {
   messages: AssistantMessage[];
   /** What it would like to ask about the screenplay section now, if it's time. */
   ask: string | null;
+  /** Things to buy that fit the latest question; null until one is asked. */
+  shelf: Shelf | null;
+}
+
+export interface ShelfItem {
+  id: string;
+  kind: 'book' | 'audiobook' | 'course';
+  store: 'bookshop' | 'librofm' | 'masterclass' | 'udemy';
+  title: string;
+  by: string;
+  about: string;
+  url: string;
+  /** Buying through this link pays DeadChat a commission. */
+  paid: boolean;
+  rating: { value: number; count: number; from: string; asOf: string } | null;
+}
+
+export interface Shelf {
+  /** False when nothing fits the question, so these are general picks. */
+  matched: boolean;
+  items: ShelfItem[];
+}
+
+export interface ShelfSettings {
+  bookshopId: string;
+  awinId: string;
+  masterclassLink: string;
+  udemyLink: string;
+}
+
+export async function getShelfSettings(): Promise<ShelfSettings> {
+  const { data } = await client.get<{ settings: ShelfSettings }>('/api/screenplays/shelf-settings');
+  return data.settings;
+}
+
+export async function updateShelfSettings(patch: Partial<ShelfSettings>): Promise<ShelfSettings> {
+  const { data } = await client.put<{ settings: ShelfSettings }>('/api/screenplays/shelf-settings', patch);
+  return data.settings;
 }
 
 export async function getAssistant(id: number, tab: string): Promise<AssistantState> {
