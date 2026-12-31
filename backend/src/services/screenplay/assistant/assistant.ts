@@ -2,20 +2,23 @@
 // of filmmaking.
 //
 //   1. A cinema model (ShotVL, never the chat model) answers from what it
-//      knows. That answer always shows, marked as the model's own.
+//      knows. That answer always shows, marked as the model's own. For math it
+//      can send sums to a calculator and answer again with the results.
 //   2. DeadChat looks for professionals who say something on it, in the checked
 //      library. The model picks sentences by number, so a quote is always
 //      copied from the page. With nothing to quote, it links what to read.
 //   3. It searches the internet when the question is about something recent,
 //      when the model isn't sure, or when the library has nothing.
 //
-// It has no tools, so it can't make images, video or audio.
+// Its instructions set one limit: it doesn't create multimedia. Nothing here
+// filters questions by their wording, and it couldn't make media anyway: the calculator is its only tool.
 
 import db from '../../../db/connection';
 import { agentPrompt, defineAgent, withAgentPrompts } from '../agents';
 import { asString, llmJson, withWaitListener } from '../llm';
 import * as store from '../store';
 import { cinemaModel } from './cinemaModel';
+import { calculate, wrongSums } from './calculator';
 import { TOPICS, type Topic } from './library';
 import { pickSentences, pickSources, sourceBlock, toPoints, type Point, type SourceText } from './passages';
 import { readLibraryPages, searchWeb } from './sources';
@@ -36,15 +39,17 @@ export interface AssistantMessage {
 defineAgent({
   id: 'advisor',
   name: 'Cinema advisor',
-  role: 'Answers filmmaking questions in the assistant chat from its own knowledge. DeadChat then adds quotes and links from professionals. It never makes images, video or audio.',
+  role: 'Answers questions in the assistant chat from its own knowledge: advice, recommendations and math. DeadChat then adds quotes and links from professionals. It never creates images, video or audio.',
   model: 'cinema',
   prompt:
-    'You are an experienced film professional helping a filmmaker with any part of the craft: writing, directing, camera, lighting, sound, editing, design, scheduling, budgets, safety and pitching. ' +
-    'Answer the question directly and practically from your own knowledge, in under 150 words of plain text. Say what to do, why it works, and one thing to watch for. ' +
-    'If the message is not about filmmaking, answer in one sentence and offer help with their film. ' +
-    'Do not quote anyone, name sources or give links: the app adds those. Never offer to make images, video, music or sound. ' +
-    'Set sure to false when you do not know or are guessing. Set latest to true when the answer depends on recent gear, software, prices, rules, releases or news. ' +
-    'Return {"answer": "your answer", "sure": true, "latest": false}.',
+    'You are an experienced film professional helping a filmmaker. Answer whatever they ask: advice on any part of the craft, explanations, math, and specific recommendations such as which lens size, light, set or schedule to use. ' +
+    'Your one limit: you do not create multimedia (images, video, animation, music, sound). If they ask you to make some, say so in a sentence and help them plan it in words instead. Questions about media are fine to answer. ' +
+    'Answer directly and practically, in under 150 words of plain text. When you recommend something, name specific choices and say why. ' +
+    'You have a calculator. When an answer depends on arithmetic, do not work it out yourself: put each sum in calc using numbers only, such as "24 * 60 * 90" or "2 * atan(36 / (2 * 50))" (angles in degrees), and you will get the results back to write your answer with. ' +
+    'Do not quote anyone, name sources or give links: the app looks for those and adds them. ' +
+    'Set sure to false when you do not know or are guessing. Set latest to true when the answer depends on recent gear, software, prices, rules, releases or news. Set idea to true only when they want this app itself changed or report a problem with it. ' +
+    `For filmmaking questions, list one to three topics from: ${TOPICS.join(', ')}; and write search as a short web search query. Otherwise leave both empty. ` +
+    'Return {"answer": "your answer", "calc": [], "sure": true, "latest": false, "idea": false, "topics": ["topic"], "search": "query"}.',
 });
 
 const QUOTES_PROMPT =
@@ -54,24 +59,10 @@ const QUOTES_PROMPT =
   'Skip sentences where an interviewer is asking a question. If no sentence answers the question, give an empty list. ' +
   'Return {"points": [{"advice": "what they recommend", "sentences": ["S4", "S5"]}]}. List one to three sentence ids, all from the same source, that say it.';
 
-const SORT_PROMPT =
-  'You sort messages sent to the assistant in a screenwriting app. Decide the kind: ' +
-  '"advice" = a question about making films (writing, directing, camera, light, sound, editing, design, scheduling, money, safety, pitching); ' +
-  '"media" = asks you to create an image, video, animation, music, voice or sound; ' +
-  '"idea" = wants the app itself changed or reports a problem with the app; "other" = anything else. ' +
-  `For advice, list one to three topics from: ${TOPICS.join(', ')}; and write search as a short search query for it. ` +
-  'Return {"kind": "advice|media|idea|other", "topics": ["topic"], "search": "query"}.';
-
-const MEDIA_REPLY = 'I don’t make images, video, music or any other media. I can find what professionals recommend about how to shoot, light, score or design it, if you ask me that.';
-const IDEA_REPLY = 'That sounds like an idea for the screenplay section itself. Shall I save it for the DeadChat team?';
 const NO_ANSWER = 'I couldn’t come up with an answer to that. Try asking about one part of it, or in different words.';
 
 /** The model call (swapped out in tests). */
 export const assistantDeps = { llmJson };
-
-/** Plain requests to make something, caught before any model sees them. */
-export const asksForMedia = (text: string): boolean =>
-  /^\W*(?:(?:please|can you|could you|will you|would you|i want you to|i need you to)\s+)*(?:generate|draw|render|paint|animate|create|make|compose|record|produce)\s+(?:me\s+|us\s+)?(?:(?:a|an|the|some|my|this|one|\d+)\s+)?(?:[\w-]+\s+){0,3}(?:images?|pictures?|photos?|videos?|clips?|animations?|storyboards?|posters?|illustrations?|songs?|soundtracks?|voice-?overs?|sound effects?)\b/i.test(text);
 
 // ── storage ──────────────────────────────────────────────────────────────────
 
@@ -140,38 +131,63 @@ async function quotes(model: string, question: string, search: string, sources: 
   return points;
 }
 
+interface Advice {
+  answer?: unknown;
+  calc?: unknown;
+  sure?: unknown;
+  latest?: unknown;
+  idea?: unknown;
+  topics?: unknown;
+  search?: unknown;
+}
+
+/** The answer, written again with the calculator's results when the model asked for some or got a sum wrong. */
+async function checkMath(own: Advice, advise: (extra: string) => Promise<Advice>): Promise<string> {
+  const draft = cleanAnswer(own.answer);
+  const asked = (Array.isArray(own.calc) ? own.calc : [own.calc]).map((x) => asString(x, 200)).filter(Boolean).slice(0, 8);
+  const results = asked.map((x) => `${x} = ${calculate(x) ?? 'not something the calculator can work out'}`);
+  const wrong = wrongSums(draft);
+  if (!results.length && !wrong.length) return draft;
+  const sums = [...results, ...wrong];
+  const again = await advise(`\n\nYOUR DRAFT: ${draft}\n\nCALCULATOR:\n${sums.join('\n')}\n\nWrite the final answer using these results, rounded sensibly. Leave calc empty.`).then((x) => cleanAnswer(x.answer), () => '');
+  const body = again || draft;
+  const still = wrongSums(body);
+  // It had its chance: show the right numbers next to the wrong ones.
+  return still.length ? `${body}\n\n**Check the math above.** The calculator gets ${still.join('; ')}.` : body;
+}
+
 /** Strong enough to send someone to a page we haven't quoted: on one of the topics, or several of the question's words. */
 const LINK_SCORE = 4;
 
 async function answer(row: Row): Promise<void> {
+  // (Refusals from before the assistant could answer freely would only teach it to refuse again.)
   const before = db
-    .prepare("SELECT role, body FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND id < ? AND body != '' ORDER BY id DESC LIMIT 5")
+    .prepare("SELECT role, body FROM screenplay_assistant_messages WHERE screenplay_id = ? AND user_id = ? AND id < ? AND body != '' AND kind != 'media' ORDER BY id DESC LIMIT 5")
     .all(row.screenplay_id, row.user_id, row.id) as Array<{ role: string; body: string }>;
   const question = before.shift()?.body ?? '';
   const reply = (kind: MessageKind, body: string, points: Point[] = []) => save(row.id, { kind, body, points: JSON.stringify(points), status: 'done', progress: '' });
-  if (asksForMedia(question)) return reply('media', MEDIA_REPLY);
 
   const model = cinemaModel();
   save(row.id, { status: 'running', progress: 'Thinking…' });
   // A short follow-up ("and at night?") only makes sense with the question before it.
   const last = before.find((m) => m.role === 'user')?.body;
   const context = last && question.split(/\s+/).length < 9 ? `${last}\n${question}` : question;
-  const sorted = await assistantDeps
-    .llmJson<{ kind?: unknown; topics?: unknown; search?: unknown }>(SORT_PROMPT, `${context !== question ? `EARLIER MESSAGE: ${last}\n` : ''}MESSAGE: ${question}`, { model, temperature: 0 })
-    .catch(() => ({ kind: 'advice', topics: [], search: '' }));
-  if (sorted.kind === 'media') return reply('media', MEDIA_REPLY);
-  if (sorted.kind === 'idea') return reply('idea', IDEA_REPLY);
 
   // First, what the model itself knows.
   const chat = [...before].reverse().map((m) => `${m.role === 'user' ? 'THEM' : 'YOU'}: ${m.body.slice(0, 600)}`).join('\n');
-  const own = await assistantDeps.llmJson<{ answer?: unknown; sure?: unknown; latest?: unknown }>(agentPrompt('advisor'), `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`, { model, temperature: 0.3 });
-  const body = cleanAnswer(own.answer);
-  if (sorted.kind === 'other') return reply('other', body || NO_ANSWER);
-  const topics = (Array.isArray(sorted.topics) ? sorted.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
+  const prompt = `${chat ? `EARLIER IN THE CHAT:\n${chat}\n\n` : ''}QUESTION: ${question}`;
+  const advise = (extra = '') => assistantDeps.llmJson<Advice>(agentPrompt('advisor'), prompt + extra, { model, temperature: 0.3 });
+  const own = await advise();
+  const body = await checkMath(own, advise);
+  if (own.idea === true) return reply('idea', body || 'Shall I save that as an idea for the DeadChat team?');
+  const topics = (Array.isArray(own.topics) ? own.topics : []).filter((t): t is Topic => (TOPICS as readonly unknown[]).includes(t));
+  const searchFor = asString(own.search, 200);
+  // Small talk needs no sources.
+  if (body && !topics.length && !searchFor) return reply('other', body);
   save(row.id, { kind: 'advice', body, topics: JSON.stringify(topics), progress: 'Looking for what professionals say…' });
 
   // Then who backs it up. The answer stands even if this part fails.
-  const search = asString(sorted.search, 200) || context.slice(0, 200);
+  const search = searchFor || context.slice(0, 200);
   const web = () => {
     save(row.id, { progress: 'Searching the internet…' });
     return searchWeb(search);

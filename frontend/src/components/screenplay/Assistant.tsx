@@ -203,6 +203,7 @@ function Panel({ screenplayId, tab, state, loadError, queryKey, onClose }: { scr
           <Send size={14} />
         </button>
       </form>
+      <small className="sp-as-foot">AI is not always correct</small>
     </aside>
     </>
   );
@@ -231,7 +232,7 @@ function Message({ m, ideaSaved, onSaveIdea }: { m: AssistantMessage; ideaSaved:
   if (m.role === 'user') return <div className="sp-as-user">{m.body}</div>;
   if (m.status === 'failed') return <div className="sp-comments-error">{m.body}</div>;
   const waiting = m.status !== 'done';
-  const own = !!m.body && (m.kind === 'advice' || m.kind === 'other');
+  const own = !!m.body && (m.kind === 'advice' || m.kind === 'idea' || m.kind === 'other');
   const quoted = m.points.filter((p) => p.quote);
   const links = m.points.filter((p) => !p.quote);
   return (
