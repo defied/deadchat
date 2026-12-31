@@ -182,3 +182,26 @@ test('relevance: sightings and their neighbours are read, paperwork is skipped, 
   assert.ok(readsLikeSighting('an unidentified object was observed by radar'));
   assert.ok(!readsLikeSighting('The committee will review the budget for office equipment.'));
 });
+
+test('catalog: files on disk are matched to the government index, whatever the name looks like', () => {
+  const { matchFile, record, yearOf } = require('./catalog') as typeof import('./catalog');
+  assert.equal(matchFile('release4/DOD_111830151.mp4'), 'DOW-UAP-PR116');
+  assert.equal(matchFile('AARO061226/DOD_111764959-1920x1080-9000k.mp4'), matchFile('DOD_111764959.mp4'));
+  assert.ok(matchFile('DOD_111764959.mp4'));
+  assert.equal(matchFile('video_2605_DOD_111719709_DOD_111719709.mp4'), matchFile('DOD_111719709.mp4'));
+  assert.equal(matchFile('Documents/DOW-UAP-D091_Range-Fouler-Debrief_Atlantic-Ocean_2020.pdf'), 'DOW-UAP-D091');
+  assert.equal(matchFile('Release_1/DOW-UAP-D16-Mission-Report-Syria-July-2022.pdf'), 'DOW-UAP-D016');
+  assert.equal(matchFile('x/DoW-UAP-D079_Narrative-1_Western-US-Event.pdf'), 'DOW-UAP-D079');
+  assert.notEqual(matchFile('FBI-UAP-D014_Correspondence-Relating-to-UFO-Sightings_1967_1974.pdf'), matchFile('FBI-UAP-D014_Digital-Rendering_Incident-1-1_Western-US-Event_2023.jpg'));
+  assert.equal(matchFile('nara/rg-341/box-12.pdf'), null);
+  assert.deepEqual(record('DOW-UAP-PR116')!.pairs, ['DOW-UAP-D091']);
+  assert.equal(yearOf(record('DOW-UAP-PR116')!), 2020);
+});
+
+test('agents: long results are cut to fit, and say so', () => {
+  const { fit } = require('./agentChat') as typeof import('./agentChat');
+  const small = { a: [1, 2] };
+  assert.equal(fit(small), small);
+  const big = JSON.stringify(fit(Array.from({ length: 200 }, (_, i) => ({ i, text: 'x'.repeat(900) }))));
+  assert.ok(big.length <= 9000 && /more not shown/.test(big) && /\[cut\]/.test(big));
+});

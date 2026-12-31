@@ -200,6 +200,36 @@ CREATE TABLE extract_parts (
 );
 `,
   },
+  {
+    id: 3,
+    sql: `
+-- Which record of the government's own index (catalogData.json) a file is.
+ALTER TABLE sources ADD COLUMN catalog_id text;
+CREATE INDEX sources_catalog ON sources(catalog_id) WHERE catalog_id IS NOT NULL;
+
+-- Links between files. official: the index pairs them; similar_file: their text is alike;
+-- related: a person or an agent says they belong together.
+CREATE TABLE source_links (
+  source_a    bigint NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  source_b    bigint NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  kind        text NOT NULL,
+  score       double precision,
+  reason      text,
+  created_by  text NOT NULL,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (source_a, source_b, kind),
+  CHECK (source_a < source_b)
+);
+CREATE INDEX source_links_b ON source_links(source_b);
+CREATE INDEX IF NOT EXISTS case_links_b ON case_links(case_b);
+
+-- The average of a file's page vectors.
+CREATE TABLE source_vectors (
+  source_id  bigint PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+  embedding  vector NOT NULL
+);
+`,
+  },
 ];
 
 let migrated: Promise<void> | null = null;

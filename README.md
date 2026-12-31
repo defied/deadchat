@@ -247,6 +247,28 @@ and page it came from. If the quote isn't in the transcript, the field is marked
    lie near a reported bearing.
 7. Describe videos and photos with `UFO_VISION_MODEL`, and track objects in videos with
    [`ufo-vision`](deploy/gpu-box/ufo-vision/README.md), which runs in the cluster (camera motion removed).
+8. Match files to the government's index and compare the documents' text (`UFO_SIMILAR_FILE_MIN`,
+   default 0.85). Neither uses the GPU.
+
+**Videos and their reports.** `backend/src/services/ufo/catalogData.json` holds the war.gov/UFO index: titles,
+dates, places and which video goes with which report. 41 of its 137 videos have an official pairing.
+For the others the tab lists *possible* reports, from the same year and place, marked as leads. An
+agent or a person can link two files with a reason. The November and December 2026 releases have
+titles but no pairings. To rebuild the index after a new release, see
+`backend/scripts/build-ufo-catalog.py`. Source data is US public domain; some titles come from the
+[SkyLens PURSUE index](https://github.com/skylensspace/pursue-uap-dataset) (CC BY 4.0).
+
+**Graph.** Links cases, documents, videos, photos, places and object types, worked out from the
+database on request and refreshed every 20 seconds. Line style shows how firm a link is: stated in the
+records, probably the same incident, similar by AI comparison, or only possible. Click an item for the
+reasons.
+
+**Agents.** **Ask the agents** opens a chat beside any part of the tab. Pick up to three agents, which
+answer in turn, and a model; only models that can use tools are offered, and LM Studio models can't be
+used here. Agents get the MCP tools below except `pipeline_control`. Their citations open the case,
+page or video, one that doesn't exist is marked, and `show_graph` moves the graph. Six agents come with
+it; add your own on the Agents page with **For the UFO files** ticked. These chats are kept apart from
+the Chat page.
 
 Every model call goes through deadchat's own gateway (`/api/chat` for Ollama models with a
 `UFO_NUM_CTX` window, default `CHAT_NUM_CTX`, so they stay on the GPU; `/v1` for LM Studio and embeddings),
@@ -288,7 +310,8 @@ claude mcp add --transport http deadchat-ufo https://deadchat.deadplanet.net/mcp
 ```
 
 Tools: `search_cases`, `get_case`, `similar_cases`, `search_documents`, `get_page`, `check_sky`,
-`list_media`, `compare_trajectories`, `link_cases`, `pipeline_control`, `ufo_status`.
+`list_media`, `compare_trajectories`, `link_cases`, `link_files`,
+`get_connections`, `find_items`, `get_file`, `show_graph`, `pipeline_control`, `ufo_status`.
 
 Adding it as a **custom connector on claude.ai** needs OAuth, which deadchat doesn't serve yet.
 Clients that can send a header (Claude Code, Claude Desktop through `mcp-remote`) work today.

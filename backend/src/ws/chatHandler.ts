@@ -18,6 +18,8 @@ import {
   parseStoredAttachments,
   buildModelInput,
 } from '../services/attachments';
+import { hasTab } from '../services/tabs';
+import { agentTools, checkCitations, parseAgents, runAgentTool, systemPrompt, type ChatAgent } from '../services/ufo/agentChat';
 import type { WsUser } from './auth';
 import type { Session } from '../types/models';
 import type { AnthropicMessage } from '../types/anthropic';
@@ -47,6 +49,8 @@ type Outgoing =
   | { type: 'restart'; sessionId: number }
   | { type: 'thinking'; sessionId: number; content: string }
   | { type: 'token'; sessionId: number; content: string }
+  /** The next agent of several starts its part of the reply. */
+  | { type: 'agent'; sessionId: number; name: string }
   | { type: 'tool_call'; sessionId: number; step: number; toolName: string; toolCallId: string; toolInput: unknown }
   | { type: 'tool_result'; sessionId: number; step: number; toolCallId: string; result: unknown }
   | { type: 'done'; sessionId: number; messageId: number | null; cancelled?: boolean }
@@ -91,6 +95,10 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
     send(ws, { type: 'error', sessionId, message: 'Chat not found' });
     return;
   }
+  if (!hasTab(user.id, session.scope === 'ufo' ? 'ufo' : 'chat')) {
+    send(ws, { type: 'error', sessionId, message: 'You do not have access to this chat' });
+    return;
+  }
   if (!content.trim() && attachments.length === 0) {
     send(ws, { type: 'error', sessionId, message: 'Message is empty' });
     return;
@@ -116,6 +124,10 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
     // same context window it would get on Ollama. Tools/agent mode need Ollama's API, so such a
     // chat replies without tools.
     const lm = session.model ? routeOpenAiModel(session.model) : null;
+    if (lm && session.scope === 'ufo') {
+      send(ws, { type: 'error', sessionId, message: `${session.model} runs on LM Studio, which can't use the UFO files tools here. Pick another model.` });
+      return;
+    }
     if (lm) {
       send(ws, {
         type: 'start',
@@ -165,7 +177,10 @@ export async function handleChatMessage(ws: WebSocket, user: WsUser, data: Incom
       const capabilities = await getModelCapabilities(model);
       const vision = capabilities.includes('vision');
 
-      if (session.agent_agentic) {
+      if (session.scope === 'ufo') {
+        if (capabilities.length && !capabilities.includes('tools')) throw new Error(`${model} can't use tools, so it can't read the UFO files. Pick a model that can.`);
+        await runUfo(ws, user, session, model, history, controller.signal);
+      } else if (session.agent_agentic) {
         await runAgentic(ws, user, session, model, history, controller.signal);
       } else {
         await runStreaming(ws, user, session, model, history, vision, controller.signal, target.url);
@@ -385,13 +400,106 @@ async function runAgentic(
   send(ws, { type: 'done', sessionId, messageId, ...(cancelled ? { cancelled: true } : {}) });
 }
 
+/** What to keep of a tool result: enough to see what it returned, not the whole thing. */
+function resultSummary(result: unknown): string {
+  const r = result as { error?: string; result?: unknown };
+  if (r?.error) return `error: ${r.error}`;
+  const v = r?.result;
+  if (Array.isArray(v)) return `${v.length} result${v.length === 1 ? '' : 's'}`;
+  const o = (v ?? {}) as Record<string, unknown>;
+  if (typeof o.total === 'number') return `${o.total} found`;
+  if (Array.isArray(o.connections)) return `${o.connections.length} connections`;
+  return 'done';
+}
+
+/** A chat in the UFO files tab: one or more agents answer in turn, with the UFO tools. */
+async function runUfo(ws: WebSocket, user: WsUser, session: Session, model: string, history: HistoryRow[], signal: AbortSignal): Promise<void> {
+  const sessionId = session.id;
+  const agents: Array<ChatAgent | null> = parseAgents(session.agents);
+  if (!agents.length) agents.push(null);
+  // Old turns are dropped before the window fills: tool results need the room.
+  const turns: AnthropicMessage[] = [];
+  let chars = 0;
+  for (const m of [...history].reverse()) {
+    if (m.role === 'system') continue;
+    const atts = parseStoredAttachments(m.attachments);
+    const text = (m.role === 'user' && atts.length ? buildModelInput(m.content, atts, false).content : m.content) || '(empty)';
+    if (turns.length && (chars += text.length) > 24_000) break;
+    turns.unshift({ role: m.role as 'user' | 'assistant', content: text });
+  }
+  while (turns.length && turns[0].role !== 'user') turns.shift();
+
+  const started = Date.now();
+  const tools: Array<{ agent: string | null; name: string; input: unknown; summary: string }> = [];
+  const parts: string[] = [];
+  let cancelled = false;
+  try {
+    for (const [i, agent] of agents.entries()) {
+      const heading = agents.length > 1 ? `### ${agent!.name}\n\n` : '';
+      if (heading) {
+        send(ws, { type: 'agent', sessionId, name: agent!.name });
+        send(ws, { type: 'token', sessionId, content: `${i ? '\n\n' : ''}${heading}` });
+      }
+      const before: AnthropicMessage[] = parts.length
+        ? [{ role: 'assistant', content: parts.join('\n\n') }, { role: 'user', content: `${agent!.name}, your turn on the same message.` }]
+        : [];
+      const calls = new Map<string, number>();
+      let text = '';
+      const result = await runAgentLoop({
+        model,
+        systemPrompt: systemPrompt(agent, agents.slice(0, i).map((a) => a!.name)),
+        userGoal: '',
+        history: [...turns, ...before],
+        maxSteps: 12,
+        ctx: { userId: user.id, role: user.role },
+        tools: agentTools(),
+        dispatch: (name, input, ctx) => runAgentTool(name, input, ctx, `${user.username}${agent ? ` (${agent.name})` : ''}`),
+        signal,
+        onEvent(evt: AgentEvent) {
+          if (evt.type === 'tool_call') {
+            calls.set(evt.toolCallId!, tools.push({ agent: agent?.name ?? null, name: evt.toolName!, input: evt.toolInput, summary: '' }) - 1);
+            send(ws, { type: 'tool_call', sessionId, step: evt.step, toolName: evt.toolName!, toolCallId: evt.toolCallId!, toolInput: evt.toolInput });
+          } else if (evt.type === 'tool_result') {
+            const at = calls.get(evt.toolCallId!);
+            if (at !== undefined) tools[at].summary = resultSummary(evt.result);
+            send(ws, { type: 'tool_result', sessionId, step: evt.step, toolCallId: evt.toolCallId!, result: evt.result });
+          } else if (evt.text) {
+            const chunk = text ? `\n\n${evt.text}` : evt.text;
+            text += chunk;
+            send(ws, { type: 'token', sessionId, content: chunk });
+          }
+        },
+      });
+      // Notes made between tool calls ("let me look…") are shown live; the kept reply is the answer.
+      const answer = result.finalText.trim() || text.trim();
+      if (answer) parts.push(heading + answer);
+      if (result.stopReason === 'cancelled') cancelled = true;
+      if (cancelled) break;
+    }
+  } catch (err: any) {
+    if (!signal.aborted) throw new Error(`Agent error: ${err.message}`);
+    cancelled = true;
+  }
+
+  let messageId: number | null = null;
+  if (parts.length || !cancelled) {
+    const reply = await checkCitations(parts.join('\n\n') || '(no response)');
+    messageId = Number(db.prepare('INSERT INTO messages (session_id, role, content, tools) VALUES (?, ?, ?, ?)')
+      .run(sessionId, 'assistant', reply, tools.length ? JSON.stringify(tools) : null).lastInsertRowid);
+    db.prepare("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?").run(sessionId);
+  }
+  logUsage(user.id, sessionId, 'chat', model, 0, 0, Date.now() - started);
+  send(ws, { type: 'done', sessionId, messageId, ...(cancelled ? { cancelled: true } : {}) });
+}
+
 /** Title a fresh chat from its first message. Returns the (possibly new) title. */
 function maybeSetTitle(session: Session, userContent: string, filenames: string[]): string {
   if (session.title !== 'New Chat') return session.title;
   const count = db.prepare('SELECT COUNT(*) as count FROM messages WHERE session_id = ?').get(session.id) as { count: number };
   if (count.count > 1) return session.title;
 
-  const source = userContent.trim().replace(/\s+/g, ' ') || (filenames.length ? `Attachment: ${filenames[0]}` : '');
+  // Without the note the UFO files tab adds about what's open.
+  const source = userContent.replace(/\n\n\(Open beside this chat: .*\)$/s, '').trim().replace(/\s+/g, ' ') || (filenames.length ? `Attachment: ${filenames[0]}` : '');
   if (!source) return session.title;
   const title = source.length > 60 ? `${source.slice(0, 57).trimEnd()}…` : source;
   db.prepare('UPDATE sessions SET title = ? WHERE id = ?').run(title, session.id);

@@ -22,7 +22,9 @@ export function AgentPicker({ onPick, onCancel }: AgentPickerProps) {
     (async () => {
       setLoading(true);
       try {
-        const [m, l] = await Promise.all([agentsApi.getMine(), agentsApi.getLibrary()]);
+        const [m, l] = (await Promise.all([agentsApi.getMine(), agentsApi.getLibrary()])).map((list) =>
+          list.filter((a) => a.scope !== 'ufo'),
+        ) as [UserAgent[], LibraryAgent[]];
         if (cancelled) return;
         setMine(m);
         setLibrary(l);

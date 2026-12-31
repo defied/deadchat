@@ -522,3 +522,131 @@ test('MCP endpoint: initialize, list tools, search and read a case, link cases; 
   assert.equal((await fetch(`${base}/mcp`, { headers: { Authorization: `Bearer ${apiToken}` } })).status, 405);
 });
 /* eslint-enable @typescript-eslint/no-require-imports */
+
+test('graph: official pairings, same incident, places, possible reports, search and filters', { skip }, async () => {
+  const { q, one, vec } = require('./db') as typeof import('./db');
+  const { matchCatalog, similarFiles, linkFiles } = require('./correlate') as typeof import('./correlate');
+  const { graph, connections, searchNodes, fileInfo, caseMedia, clearGraphCache } = require('./graph') as typeof import('./graph');
+  const add = async (p: string, kind: string) => (await one<{ id: number }>("INSERT INTO sources (path, bytes, kind, status) VALUES ($1, 1, $2, 'ready') RETURNING id::int", [p, kind]))!.id;
+  const video = await add('release4/DOD_111830151.mp4', 'video');
+  const debrief = await add('release4/DOW-UAP-D091_Range-Fouler-Debrief_Atlantic-Ocean_2020.pdf', 'pdf');
+  const lone = await add('release8/DOD_112157906.mp4', 'video'); // Middle East, 2020: the index names no report
+  const other = await add('nara/desert.pdf', 'pdf');
+  const mk = async (src: number, title: string, at: string, place: string, lat: number, lon: number, shape: string) =>
+    (await one<{ id: number }>('INSERT INTO cases (source_id, title, occurred_at, occurred_precision, location_text, lat, lon, shape, page_from) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,1) RETURNING id::int', [src, title, at, 'day', place, lat, lon, shape]))!.id;
+  const balloon = await mk(debrief, 'Deformed balloon over the Atlantic', '2020-03-04', 'Atlantic Ocean', 35, -70, 'balloon-shaped');
+  const desert = await mk(other, 'Light over the desert', '2020-06-01', 'Middle East', 30.1, 45.1, 'orb');
+
+  const r = await matchCatalog();
+  assert.ok(r.links >= 1);
+  await matchCatalog(); // again: no duplicates
+  const info = (await fileInfo(video))!;
+  assert.equal(info.title, 'Unresolved UAP Report, Atlantic Ocean, 2020');
+  assert.equal(info.index!.id, 'DOW-UAP-PR116');
+  const report = info.connections.find((c) => c.kind === 'official')!;
+  assert.equal(report.node.id, `file:${debrief}`);
+  assert.match(report.reason, /official index pairs DOW-UAP-/);
+  assert.deepEqual((await caseMedia(balloon)).map((m) => m.node.id), [`file:${video}`]);
+
+  clearGraphCache();
+  const possible = (await connections(`file:${lone}`))!.connections;
+  assert.deepEqual(possible.map((c) => [c.node.id, c.kind]), [[`case:${desert}`, 'possible_report']]);
+  assert.match(possible[0].reason, /possible/);
+
+  // Two steps from the video: its report, then the case in the report.
+  const g1 = await graph({ focus: [`file:${video}`], depth: 1 });
+  assert.ok(g1.nodes.some((n) => n.id === `file:${debrief}`) && !g1.nodes.some((n) => n.id === `case:${balloon}`));
+  const g2 = await graph({ focus: [`file:${video}`], depth: 2 });
+  assert.ok(g2.nodes.some((n) => n.id === `case:${balloon}`));
+  assert.equal(g2.nodes.find((n) => n.id === `file:${video}`)!.type, 'video');
+
+  // The overview holds the pairing and the same-incident link from the pipeline.
+  const all = await graph();
+  const kinds = new Set(all.edges.map((e) => e.kind));
+  assert.ok(kinds.has('official') && kinds.has('same_incident') && kinds.has('reported_in'), [...kinds].join());
+  assert.ok(all.edges.every((e) => all.nodes.some((n) => n.id === e.a) && all.nodes.some((n) => n.id === e.b)));
+  assert.ok(!(await graph({ kinds: ['same_incident'] })).edges.some((e) => e.kind !== 'same_incident'));
+  assert.ok((await graph({ from: '1950-01-01', to: '1953-01-01' })).nodes.filter((n) => n.type === 'case').every((n) => n.year === 1952));
+
+  // Places and object types lead to their cases.
+  const spot = (await connections(`case:${desert}`))!.connections;
+  const place = spot.find((c) => c.kind === 'place')!.node.id;
+  assert.ok((await connections(place))!.connections.some((c) => c.node.id === `case:${desert}`));
+  assert.ok((await graph({ focus: ['object:sphere'], kinds: ['object'] })).nodes.some((n) => n.id === `case:${desert}`));
+
+  assert.equal((await searchNodes('PR116'))[0].id, `file:${video}`);
+  assert.ok((await searchNodes('deformed balloon')).some((n) => n.id === `case:${balloon}`));
+  assert.deepEqual(await searchNodes("%'; DROP TABLE"), []);
+  assert.equal(await connections("case:1; DROP"), null);
+
+  // Files that read alike.
+  const v = (n: number) => vec(Array.from({ length: 64 }, (_, i) => (i === n ? 1 : i === 0 ? 0.6 : 0.01)));
+  for (const [s2, n] of [[debrief, 1], [other, 1]] as const) await q("INSERT INTO pages (source_id, page_no, text, text_from, embedding) VALUES ($1, 1, 'x', 'ocr', $2::vector)", [s2, v(n)]);
+  await similarFiles(0);
+  await similarFiles(debrief);
+  assert.ok((await connections(`file:${debrief}`))!.connections.some((c) => c.kind === 'similar_file' && c.node.id === `file:${other}`));
+
+  await linkFiles(lone, other, 'same date and unit', 'user:tester');
+  clearGraphCache();
+  const linked = (await connections(`file:${lone}`))!.connections;
+  assert.ok(linked.some((c) => c.kind === 'related' && c.by === 'user:tester') && !linked.some((c) => c.kind === 'possible_report'), 'a linked report replaces the guess');
+  await assert.rejects(linkFiles(lone, 999999, 'x', 'y'), /no such file/);
+});
+
+test('agent chat: agents answer in turn with the UFO tools; invented citations are marked; access is checked', { skip }, async () => {
+  const { one } = require('./db') as typeof import('./db');
+  const caseId = (await one<{ id: number }>("SELECT id::int FROM cases WHERE title LIKE 'Deformed balloon%'"))!.id;
+  const asked: Array<{ tools?: Array<{ function: { name: string } }>; messages: Array<{ role: string; content: string }> }> = [];
+  const ollama = http.createServer(async (req, res) => {
+    const b = await body(req);
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'tooly:1b', size: 1, digest: 'd1' }, { name: 'plain:1b', size: 1, digest: 'd2' }] }));
+    if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: b.model === 'tooly:1b' ? ['completion', 'tools'] : ['completion'] }));
+    asked.push(b as never);
+    const msgs = b.messages as Array<{ role: string; content: string }>;
+    const did = msgs[msgs.length - 1].role === 'tool';
+    const message = did
+      ? { role: 'assistant', content: `The object looked like a balloon [case ${caseId}], see also [case 987654].` }
+      : { role: 'assistant', content: '', tool_calls: [{ function: { name: 'get_case', arguments: { id: caseId } } }] };
+    res.end(JSON.stringify({ model: b.model, message, done: true, done_reason: 'stop' }));
+  });
+  await new Promise<void>((r) => ollama.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(ollama.address() as AddressInfo).port}`;
+  const db = (require('../../db/connection') as typeof import('../../db/connection')).default;
+  const { startBackendMonitor } = require('../ollamaBackends') as typeof import('../ollamaBackends');
+  let backendUrl: string | null = url;
+  startBackendMonitor(() => backendUrl); // the admin's URL override
+  const { handleChatMessage } = require('../../ws/chatHandler') as typeof import('../../ws/chatHandler');
+  try {
+    const mk = (name: string, tabs: string | null) => Number(db.prepare("INSERT INTO users (username, email, password_hash, role, tabs) VALUES (?, ?, 'x', 'user', ?)").run(name, `${name}@x`, tabs).lastInsertRowid);
+    const yes = mk('ufo-user', '["ufo"]');
+    const no = mk('chat-user', '["chat"]');
+    const agents = db.prepare("SELECT id, name, system_prompt FROM agent_library WHERE scope = 'ufo' ORDER BY id").all() as Array<{ id: number; name: string; system_prompt: string }>;
+    assert.equal(agents.length, 6);
+    const session = (user: number, model: string) => Number(db.prepare("INSERT INTO sessions (user_id, title, model, scope, agents) VALUES (?, 'New Chat', ?, 'ufo', ?)")
+      .run(user, model, JSON.stringify(agents.slice(0, 2).map((a) => ({ source: 'library', ...a })))).lastInsertRowid);
+    const run = async (user: number, name: string, sid: number) => {
+      const events: Array<Record<string, unknown>> = [];
+      await handleChatMessage({ readyState: 1, send: (s2: string) => events.push(JSON.parse(s2)) } as never, { id: user, username: name, role: 'user' }, { type: 'chat', sessionId: sid, content: 'What was it?' });
+      return events;
+    };
+    const sid = session(yes, 'tooly:1b');
+    const ev = await run(yes, 'ufo-user', sid);
+    assert.deepEqual(ev.filter((e) => e.type === 'agent').map((e) => e.name), agents.slice(0, 2).map((a) => a.name), JSON.stringify(ev.find((e) => e.type === 'error')));
+    const call = ev.find((e) => e.type === 'tool_result') as { result: { result: { title: string } } };
+    assert.equal(call.result.result.title, 'Deformed balloon over the Atlantic');
+    const m = db.prepare("SELECT content, tools FROM messages WHERE session_id = ? AND role = 'assistant'").get(sid) as { content: string; tools: string };
+    assert.ok(m.content.includes(`[case ${caseId}]`) && m.content.includes('cited case 987654, which isn’t in the archive') && !m.content.includes('[case 987654]'));
+    assert.equal((JSON.parse(m.tools) as unknown[]).length, 2);
+    const names = asked[0].tools!.map((t) => t.function.name);
+    assert.ok(names.includes('show_graph') && names.includes('get_page') && !names.includes('pipeline_control') && !names.includes('generate_image'));
+    assert.match(asked[0].messages[0].content, new RegExp(`Your role: ${agents[0].name}`));
+    assert.match(asked[2].messages[0].content, new RegExp(`${agents[0].name} already answered`));
+
+    assert.match(String((await run(yes, 'ufo-user', session(yes, 'plain:1b'))).find((e) => e.type === 'error')?.message), /can't use tools/);
+    assert.match(String((await run(no, 'chat-user', session(no, 'tooly:1b'))).find((e) => e.type === 'error')?.message), /access/);
+  } finally {
+    backendUrl = null;
+    ollama.close();
+  }
+});

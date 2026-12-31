@@ -1,5 +1,5 @@
-import { memo, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import { createContext, memo, useContext, useState } from 'react';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
@@ -9,6 +9,20 @@ import { MediaImage } from '../MediaImage';
 
 // Agents reference generated media as [media:123] or ![alt](media:123).
 const MEDIA_REF_RE = /!\[[^\]]*\]\(media:(\d+)\)|\[media:(\d+)\]/g;
+
+/** Opens what a citation such as [case 12] or [file 4 p. 3] points at. Only set inside the UFO files tab. */
+export type OpenCitation = (kind: 'case' | 'file', id: number, page?: number) => void;
+export const CitationContext = createContext<OpenCitation | null>(null);
+
+const CITE_RE = /\[(case|file|video) (\d+)(?:,? ?pp?\.? ?(\d+)(?: ?[-–] ?\d+)?)?\](?!\()/gi;
+
+/** Turn citations into links, leaving code alone. */
+export function linkCitations(text: string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => (i % 2 ? part : part.replace(CITE_RE, (m, kind: string, id: string, page?: string) => `[${m.slice(1, -1)}](ufo:${kind.toLowerCase() === 'case' ? 'case' : 'file'}/${id}${page ? `/${page}` : ''})`)))
+    .join('');
+}
 
 export function CopyButton({ text, label }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
@@ -33,8 +47,10 @@ export function CopyButton({ text, label }: { text: string; label?: string }) {
 }
 
 function MarkdownText({ text }: { text: string }) {
+  const open = useContext(CitationContext);
   return (
     <ReactMarkdown
+      urlTransform={(u) => (open && u.startsWith('ufo:') ? u : defaultUrlTransform(u))}
       remarkPlugins={[remarkGfm]}
       components={{
         code({ className, children, ...props }) {
@@ -67,6 +83,13 @@ function MarkdownText({ text }: { text: string }) {
           return <>{children}</>;
         },
         a({ href, children }) {
+          const cite = open && /^ufo:(case|file)\/(\d+)(?:\/(\d+))?$/.exec(href ?? '');
+          if (cite)
+            return (
+              <button className="cite" onClick={() => open(cite[1] as 'case' | 'file', Number(cite[2]), cite[3] ? Number(cite[3]) : undefined)}>
+                {children}
+              </button>
+            );
           return (
             <a href={href} target="_blank" rel="noopener noreferrer">
               {children}
@@ -75,7 +98,7 @@ function MarkdownText({ text }: { text: string }) {
         },
       }}
     >
-      {text}
+      {open ? linkCitations(text) : text}
     </ReactMarkdown>
   );
 }

@@ -32,7 +32,8 @@ export function AgentsPage() {
     refresh();
   }, [refresh]);
 
-  const startChat = (agent: AgentSelection) => navigate('/chat', { state: { agent } });
+  const startChat = (agent: AgentSelection, scope: string | null) =>
+    scope === 'ufo' ? navigate('/ufo/cases', { state: { ask: agent } }) : navigate('/chat', { state: { agent } });
 
   const handleSave = async (data: AgentSaveData) => {
     if (editingAgent) await agentsApi.updateMine(editingAgent.id, data);
@@ -104,7 +105,7 @@ export function AgentsPage() {
                     key={a.id}
                     agent={a}
                     badge={a.source_library_id ? 'from library' : undefined}
-                    onChat={() => startChat({ source: 'user', id: a.id, name: a.name })}
+                    onChat={() => startChat({ source: 'user', id: a.id, name: a.name }, a.scope)}
                     actions={
                       <>
                         <button
@@ -144,7 +145,7 @@ export function AgentsPage() {
                   <AgentCard
                     key={a.id}
                     agent={a}
-                    onChat={() => startChat({ source: 'library', id: a.id, name: a.name })}
+                    onChat={() => startChat({ source: 'library', id: a.id, name: a.name }, a.scope)}
                     actions={
                       <button className="icon-btn" title="Copy to My agents" onClick={() => handleClone(a)}>
                         <Copy size={14} />
@@ -178,7 +179,7 @@ function AgentCard({
   actions,
   onChat,
 }: {
-  agent: { name: string; description: string; system_prompt: string; agentic: number };
+  agent: { name: string; description: string; system_prompt: string; agentic: number; scope: string | null };
   badge?: string;
   actions: React.ReactNode;
   onChat: () => void;
@@ -193,6 +194,7 @@ function AgentCard({
               <Wrench size={10} /> tools
             </span>
           )}
+          {agent.scope === 'ufo' && <span className="badge badge-accent">UFO files</span>}
           {badge && <span className="badge badge-accent">{badge}</span>}
         </div>
         <div style={{ display: 'flex', gap: 2 }}>{actions}</div>

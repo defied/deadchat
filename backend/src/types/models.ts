@@ -22,6 +22,10 @@ export interface Session {
   model: string | null;
   /** Per-chat Ollama backend id; NULL = the primary backend. */
   backend: string | null;
+  /** 'ufo' = a chat in the UFO files tab; NULL = the Chat page. */
+  scope: string | null;
+  /** JSON list of agents that answer in turn (UFO files). */
+  agents: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -32,6 +36,7 @@ export interface LibraryAgent {
   description: string;
   system_prompt: string;
   agentic: number;
+  scope: string | null;
   created_by_user_id: number | null;
   created_at: string;
   updated_at: string;
@@ -44,6 +49,7 @@ export interface UserAgent {
   description: string;
   system_prompt: string;
   agentic: number;
+  scope: string | null;
   source_library_id: number | null;
   created_at: string;
   updated_at: string;
@@ -57,6 +63,8 @@ export interface Message {
   attachments: string | null;
   thinking: string | null;
   created_at: string;
+  /** JSON: the tool calls behind a reply. */
+  tools?: string | null;
 }
 
 export interface UsageRecord {

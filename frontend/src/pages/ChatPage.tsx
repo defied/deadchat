@@ -129,7 +129,8 @@ export function ChatPage() {
     queryKey: ['agents-for-picker'],
     queryFn: async () => {
       const [mine, library] = await Promise.all([agentsApi.getMine(), agentsApi.getLibrary()]);
-      return { mine, library };
+      const here = <T extends { scope: string | null }>(a: T[]) => a.filter((x) => x.scope !== 'ufo');
+      return { mine: here(mine), library: here(library) };
     },
     enabled: sessionId == null,
     staleTime: 30_000,

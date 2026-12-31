@@ -1,5 +1,19 @@
 import client from './client';
 
+export interface ChatAgentRef {
+  source: 'library' | 'user';
+  id: number;
+  name: string;
+}
+
+/** A tool call behind a stored reply. */
+export interface ToolStep {
+  agent: string | null;
+  name: string;
+  input: unknown;
+  summary: string;
+}
+
 export interface ChatSession {
   id: number;
   title: string;
@@ -15,6 +29,8 @@ export interface ChatSession {
   agent_id?: number | null;
   agent_name?: string | null;
   agent_agentic?: number;
+  /** UFO files chats: the agents that answer, in order. */
+  agents?: ChatAgentRef[];
 }
 
 export interface Attachment {
@@ -32,6 +48,7 @@ export interface ChatMessage {
   content: string;
   thinking?: string | null;
   attachments?: Attachment[];
+  tools?: ToolStep[];
   created_at: string;
   /** Client-only: message failed / is an error notice, not persisted. */
   local?: 'error' | 'pending';
@@ -78,6 +95,11 @@ export async function getChatModels(backend?: string | null): Promise<ChatModels
   return data;
 }
 
+export async function getUfoSessions(): Promise<ChatSession[]> {
+  const { data } = await client.get<{ sessions: ChatSession[] }>('/api/chat/sessions', { params: { scope: 'ufo' } });
+  return data.sessions;
+}
+
 export async function getSessions(): Promise<ChatSession[]> {
   const { data } = await client.get<{ sessions: ChatSession[] }>('/api/chat/sessions');
   return data.sessions;
@@ -88,6 +110,8 @@ export async function createSession(input: {
   agent?: { source: 'library' | 'user'; id: number } | null;
   model?: string | null;
   backend?: string | null;
+  scope?: 'ufo';
+  agents?: Array<{ source: 'library' | 'user'; id: number }>;
 } = {}): Promise<ChatSession> {
   const body: Record<string, unknown> = {};
   if (input.title) body.title = input.title;
@@ -97,13 +121,15 @@ export async function createSession(input: {
   }
   if (input.model) body.model = input.model;
   if (input.backend) body.backend = input.backend;
+  if (input.scope) body.scope = input.scope;
+  if (input.agents) body.agents = input.agents;
   const { data } = await client.post<{ session: ChatSession }>('/api/chat/sessions', body);
   return data.session;
 }
 
 export async function updateSession(
   id: number,
-  patch: { title?: string; model?: string | null; backend?: string | null },
+  patch: { title?: string; model?: string | null; backend?: string | null; agents?: Array<{ source: 'library' | 'user'; id: number }> },
 ): Promise<ChatSession> {
   const { data } = await client.patch<{ session: ChatSession }>(`/api/chat/sessions/${id}`, patch);
   return data.session;

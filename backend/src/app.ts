@@ -76,14 +76,14 @@ app.use(mcpRoutes);
 
 // API routes
 app.use('/api/auth', authRoutes);
-app.use('/api/chat', requireTab('chat', 'api'), chatRoutes);
+app.use('/api/chat', requireTab('chat', 'api', 'ufo'), chatRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/generate', requireTab('generate', 'studio', 'screenplays'), generateRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/ollama', ollamaRoutes);
 app.use('/api/tokens', requireTab('api'), tokensRoutes);
 app.use('/api/admin/model-settings', modelSettingsRoutes);
-app.use('/api/agents', requireTab('chat', 'agents'), agentsRoutes);
+app.use('/api/agents', requireTab('chat', 'agents', 'ufo'), agentsRoutes);
 app.use('/api/jobs', jobsRoutes);
 app.use('/api/assets', assetsRoutes);
 app.use('/api/characters', requireTab('studio'), charactersRoutes);

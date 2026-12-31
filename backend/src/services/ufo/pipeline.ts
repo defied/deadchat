@@ -13,6 +13,7 @@ import { GatewayError } from './gateway';
 import { enqueue, enqueueMany, type Stage } from './tasks';
 import { EXTRACT_SYSTEM, windows, parseJsonReply, incidentsOf, toCase, dedupe, caseText, type CaseDraft, type PageText, type RawIncident } from './extract';
 import { checkSky } from './known';
+import { matchCatalog, queueCatalog, similarFiles } from './correlate';
 import { features, describe, type Track } from './trajectory';
 
 interface SourceRow {
@@ -82,6 +83,7 @@ export async function register(id: number): Promise<void> {
     return;
   }
   await q('UPDATE sources SET sha256 = $2, duplicate_of = NULL WHERE id = $1', [id, sha]);
+  await queueCatalog();
   const next: Partial<Record<files.Kind, Stage>> = { pdf: 'split', image: 'split', text: 'split', video: 'media' };
   const stage = next[s.kind];
   if (stage) await enqueue(stage, id, 0, true);
@@ -279,6 +281,7 @@ export async function embedPages(sourceId: number): Promise<void> {
     for (let j = 0; j < chunk.length; j++) await q('UPDATE pages SET embedding = $2::vector WHERE id = $1', [chunk[j].id, vec(vecs[j])]);
   }
   await ensureVectorIndexes();
+  if (pages.length) await enqueue('similar', sourceId, 0, true);
 }
 
 export async function embedCase(caseId: number): Promise<void> {
@@ -496,6 +499,11 @@ export async function runStage(stage: Stage, ref: number): Promise<void> {
       return known(ref);
     case 'media':
       return media(ref);
+    case 'catalog':
+      await matchCatalog();
+      return;
+    case 'similar':
+      return similarFiles(ref);
     case 'track':
       return track(ref);
   }
