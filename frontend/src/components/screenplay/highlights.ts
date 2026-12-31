@@ -19,9 +19,20 @@ export interface Anchor {
   start: number | null;
 }
 
-/** Where `quote` is now: the occurrence nearest where it was. -1 if it's gone. */
+/**
+ * Where `quote` is now: the occurrence nearest where it was, or failing that
+ * the same words in another case. -1 if it's gone.
+ */
 export function locate(text: string, quote: string, start: number | null): number {
   if (!quote) return -1;
+  const exact = nearest(text, quote, start);
+  if (exact >= 0) return exact;
+  const [t, q] = [text.toLowerCase(), quote.toLowerCase()];
+  // A few letters change length in lowercase, which would shift every position.
+  return t.length === text.length && q.length === quote.length ? nearest(t, q, start) : -1;
+}
+
+function nearest(text: string, quote: string, start: number | null): number {
   let best = -1;
   for (let i = text.indexOf(quote); i >= 0; i = text.indexOf(quote, i + 1)) {
     if (best < 0 || Math.abs(i - (start ?? 0)) < Math.abs(best - (start ?? 0))) best = i;

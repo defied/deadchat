@@ -35,7 +35,7 @@ import * as api from '../api/screenplays';
 import { getCatalog } from '../api/generate';
 import type { ElementType, ScreenplayDoc } from '../api/screenplays';
 import { Alert, Field, Loading, Modal, RouteTabs, errorMessage } from '../components/ui';
-import { ScriptEditor, type EditorApi } from '../components/screenplay/ScriptEditor';
+import { CaseMenu, ScriptEditor, type EditorApi } from '../components/screenplay/ScriptEditor';
 import { CharactersTab } from '../components/screenplay/CharactersTab';
 import { PropsTab } from '../components/screenplay/PropsTab';
 import { FilmAgentsTab } from '../components/screenplay/FilmAgentsTab';
@@ -262,6 +262,20 @@ export function ScreenplayPage() {
             >
               <Clapperboard size={14} /> Generate shot
             </button>
+            <CaseMenu
+              className="btn btn-sm"
+              disabled={s.readOnly}
+              onPick={(kind) => {
+                const r = editor.current?.changeCase(kind);
+                setError(
+                  r === 'nothing'
+                    ? 'Highlight the words to change first, or drag across several lines.'
+                    : r === 'capitals'
+                      ? 'Scene headings, character names, transitions and shots are always in capitals.'
+                      : null,
+                );
+              }}
+            />
             <button
               className="btn btn-sm"
               disabled={!doc.shots.length}
@@ -464,6 +478,7 @@ function HelpModal({ onClose }: { onClose: () => void }) {
     ['Shift+Enter', 'Line break inside an element'],
     ['↑ / ↓ / → / Enter in a suggestion list', 'Choose and accept (scene headings, character names, transitions)'],
     [`${mod}+Z / ${mod}+Shift+Z`, 'Undo / redo'],
+    ['Shift+F3', 'Change the case of the highlighted text: CAPITALS → lowercase → Sentence case'],
     ['Backspace at the start', 'Join with the line above'],
   ];
   return (

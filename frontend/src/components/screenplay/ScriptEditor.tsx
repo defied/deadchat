@@ -8,7 +8,7 @@
 // here or in another screenplay, keeps each line's element type.
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { Clapperboard, MessageSquarePlus } from 'lucide-react';
+import { CaseSensitive, Clapperboard, MessageSquarePlus } from 'lucide-react';
 import type { Character, Detail, ElementType, ScreenplayDoc, ScriptElement, Shot } from '../../api/screenplays';
 import {
   ELEMENTS,
@@ -35,6 +35,7 @@ import { useReadOnly } from './access';
 import { moveCaret } from './merge';
 import { fromClip, pasteElements, removeRange, toClip } from './clipboard';
 import { useCollab } from './collab';
+import { CASES, changeCase, nextCase, type TextCase } from './textCase';
 
 interface Props {
   screenplayId: number;
@@ -52,8 +53,44 @@ export interface EditorApi {
   setType: (t: ElementType) => void;
   /** Make a shot from the highlighted script text; false when nothing is highlighted. */
   addShot: () => boolean;
+  /** Change the case of the highlighted text or picked lines. Says why when nothing could change. */
+  changeCase: (kind: TextCase) => CaseResult;
   focusElement: (id: string) => void;
 }
+
+/** 'capitals': only headings, cues, transitions and shots were highlighted, and those are always capitals. */
+export type CaseResult = 'done' | 'nothing' | 'capitals';
+
+/** The "Aa" button and its four cases. Neither takes focus from the script, so the highlight stays. */
+export function CaseMenu({ className, disabled, onPick }: { className: string; disabled?: boolean; onPick: (kind: TextCase) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="sp-menu-wrap" onMouseDown={(e) => e.preventDefault()} onMouseLeave={() => setOpen(false)}>
+      <button className={className} disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title="Change the case of the highlighted text (Shift+F3)">
+        <CaseSensitive size={16} /> Case
+      </button>
+      {open && (
+        <div className="sp-menu sp-case-menu" role="menu">
+          {CASES.map((c) => (
+            <button
+              key={c.kind}
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onPick(c.kind);
+              }}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Lines a shot can be made from. */
+const CAN_SHOT = new Set<ElementType>(['scene', 'action', 'shot', 'general', 'centered']);
 
 // ── one element ──────────────────────────────────────────────────────────────
 
@@ -112,7 +149,6 @@ const Row = memo(function Row({
     shown.current = el.text;
     typed.current = el.text;
   }, [el.text, el.type]);
-  const canShot = el.type === 'scene' || el.type === 'action' || el.type === 'shot' || el.type === 'general' || el.type === 'centered';
   return (
     <>
       {newPage && (
@@ -145,7 +181,7 @@ const Row = memo(function Row({
           onFocus={() => onFocus(index)}
           onSelect={(e) => {
             remember(e.currentTarget);
-            if (canShot && !readOnly) onSelectText(index, e.currentTarget);
+            if (!readOnly) onSelectText(index, e.currentTarget);
           }}
           onBlur={(e) => onSelectText(index, e.currentTarget)}
         />
@@ -240,7 +276,7 @@ function suggestions(doc: ScriptElement[], index: number, characters: Character[
 
 export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, apiRef }: Props) {
   const nodes = useRef(new Map<string, HTMLTextAreaElement>());
-  const pendingFocus = useRef<{ id: string; pos: number | 'end' } | null>(null);
+  const pendingFocus = useRef<{ id: string; pos: number | 'end'; /** Highlight up to here. */ to?: number } | null>(null);
   const [current, setCurrent] = useState<number>(0);
   const [suggest, setSuggest] = useState<{ index: number; items: Suggestion[]; active: number } | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
@@ -310,7 +346,7 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
     if (n) {
       n.focus();
       const pos = f.pos === 'end' ? n.value.length : Math.min(f.pos, n.value.length);
-      n.setSelectionRange(pos, pos);
+      n.setSelectionRange(pos, f.to ?? pos);
       pendingFocus.current = null;
     }
   });
@@ -390,7 +426,7 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
   const addShotFromSelection = useCallback((): boolean => {
     const cur = sel;
     const el = cur ? elsRef.current[cur.index] : null;
-    if (!cur || !el) return false;
+    if (!cur || !el || !CAN_SHOT.has(el.type)) return false;
     const excerpt = el.text.slice(cur.start, cur.end).trim();
     if (!excerpt) return false;
     const id = newId('sh');
@@ -401,7 +437,46 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
     return true;
   }, [sel, update]);
 
+  /** Change the case of the picked lines, or of what's highlighted in the line you're in. No `kind`: the next one round. */
+  const applyCase = useCallback(
+    (kind?: TextCase): CaseResult => {
+      const all = elsRef.current;
+      const b = blockRange();
+      const node = nodes.current.get(all[current]?.id ?? '');
+      let [start, end] = [0, Infinity];
+      let lines: ScriptElement[];
+      if (b) lines = all.slice(b[0], b[1] + 1);
+      else {
+        if (!node || node.selectionEnd <= node.selectionStart) return 'nothing';
+        [start, end] = [node.selectionStart, node.selectionEnd];
+        lines = [all[current]];
+      }
+      lines = lines.filter((e) => e.text.slice(start, end).trim());
+      if (!lines.length) return 'nothing';
+      lines = lines.filter((e) => !UPPER.has(e.type));
+      if (!lines.length) return 'capitals';
+      const to = kind ?? nextCase(lines.map((e) => e.text.slice(start, end)).join('\n'), lines[0].text.slice(0, start));
+      const changed = new Map<string, string>();
+      for (const e of lines) {
+        const before = e.text.slice(0, start);
+        const mid = changeCase(e.text.slice(start, end), to, before);
+        const text = before + mid + e.text.slice(end);
+        if (text !== e.text) changed.set(e.id, text);
+        // Keep the highlight, so another case is one more click.
+        if (!b && text !== e.text) {
+          pendingFocus.current = { id: e.id, pos: start, to: start + mid.length };
+          setSel((cur) => cur && { ...cur, start, end: start + mid.length });
+        }
+      }
+      setSuggest(null);
+      if (changed.size) update((d) => ({ ...d, elements: d.elements.map((e) => (changed.has(e.id) ? { ...e, text: changed.get(e.id)! } : e)) }));
+      return 'done';
+    },
+    [blockRange, current, update],
+  );
+
   apiRef.current = {
+    changeCase: applyCase,
     setType: (t) => setType(current, t),
     addShot: addShotFromSelection,
     focusElement: (id) => focusEl(id, 'end'),
@@ -492,6 +567,11 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
         e.preventDefault();
         const els = elsRef.current;
         pickLines(els[0].id, els[els.length - 1].id);
+        return;
+      }
+      if (e.key === 'F3' && e.shiftKey && !mod && !e.altKey) {
+        e.preventDefault();
+        if (!readOnly) applyCase();
         return;
       }
       if (b) {
@@ -614,7 +694,7 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
         }, 0);
       }
     },
-    [blockRange, deleteBlock, pickLines, readOnly, redo, setType, suggest, undo, update],
+    [applyCase, blockRange, deleteBlock, pickLines, readOnly, redo, setType, suggest, undo, update],
   );
 
   /** The line a DOM event came from. */
@@ -771,24 +851,27 @@ export function ScriptEditor({ doc, detail, update, undo, redo, onCurrentType, a
             register={register}
           />
         ))}
-        {sel && (
+        {sel && els[sel.index] && (CAN_SHOT.has(els[sel.index].type) || !UPPER.has(els[sel.index].type)) && (
           // The wrapper does the positioning: a button's own transform is
           // replaced while it's pressed (button:active scales it), which made
           // it jump away from the cursor before the click finished.
           <div className="sp-shot-from-sel-at" style={{ top: sel.top }}>
-            {collab?.canComment && (
+            {!UPPER.has(els[sel.index].type) && <CaseMenu className="sp-shot-from-sel sp-comment-from-sel" onPick={applyCase} />}
+            {collab?.canComment && CAN_SHOT.has(els[sel.index].type) && (
               <button className="sp-shot-from-sel sp-comment-from-sel" onMouseDown={(e) => e.preventDefault()} onClick={commentOnSelection} title="Comment on the highlighted text">
                 <MessageSquarePlus size={13} /> Comment
               </button>
             )}
-            <button
-              className="sp-shot-from-sel"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => addShotFromSelection()}
-              title="Make a shot of the highlighted text from an example image or video"
-            >
-              <Clapperboard size={13} /> Generate shot
-            </button>
+            {CAN_SHOT.has(els[sel.index].type) && (
+              <button
+                className="sp-shot-from-sel"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => addShotFromSelection()}
+                title="Make a shot of the highlighted text from an example image or video"
+              >
+                <Clapperboard size={13} /> Generate shot
+              </button>
+            )}
           </div>
         )}
         {suggest && suggestPos && (
