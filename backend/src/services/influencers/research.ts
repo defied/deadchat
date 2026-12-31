@@ -68,14 +68,14 @@ export interface SearchResult {
   publishedAt?: string;
 }
 
-/** Web/news search via SearXNG (preferred, self-hosted) or Brave Search. */
-export async function webSearch(query: string, count = 10): Promise<SearchResult[]> {
+/** Web/news search via SearXNG (preferred, self-hosted) or Brave Search. `anyTime` looks beyond recent news. */
+export async function webSearch(query: string, count = 10, opts: { anyTime?: boolean } = {}): Promise<SearchResult[]> {
   const s = getResearchSettings();
   if (s.searxngUrl) {
     const u = new URL(`${s.searxngUrl}/search`);
     u.searchParams.set('q', query);
     u.searchParams.set('format', 'json');
-    u.searchParams.set('categories', 'news,general');
+    u.searchParams.set('categories', opts.anyTime ? 'general' : 'news,general');
     u.searchParams.set('language', 'en');
     const r = await fetch(u, { signal: AbortSignal.timeout(20_000), headers: { 'User-Agent': UA } });
     if (!r.ok) throw new Error(`SearXNG ${r.status}`);
@@ -93,7 +93,7 @@ export async function webSearch(query: string, count = 10): Promise<SearchResult
     const u = new URL('https://api.search.brave.com/res/v1/web/search');
     u.searchParams.set('q', query);
     u.searchParams.set('count', String(Math.min(20, count)));
-    u.searchParams.set('freshness', 'pw');
+    if (!opts.anyTime) u.searchParams.set('freshness', 'pw');
     const r = await fetch(u, {
       signal: AbortSignal.timeout(20_000),
       headers: { Accept: 'application/json', 'X-Subscription-Token': key },

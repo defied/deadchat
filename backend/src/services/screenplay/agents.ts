@@ -11,7 +11,7 @@ export interface AgentDef {
   /** What it does, for the writer. */
   role: string;
   /** Which model runs it. */
-  model: 'screenplay' | 'vision';
+  model: 'screenplay' | 'vision' | 'cinema';
   /** The full default prompt; the "Return {…" part at the end is the fixed output format. */
   prompt: string;
 }

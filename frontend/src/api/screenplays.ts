@@ -708,7 +708,7 @@ export interface FilmAgent {
   id: string;
   name: string;
   role: string;
-  model: 'screenplay' | 'vision';
+  model: 'screenplay' | 'vision' | 'cinema';
   instructions: string;
   format: string;
 }
@@ -859,4 +859,80 @@ export async function startBreakdown(id: number, all = false): Promise<Breakdown
 export async function answerSuggestions(id: number, ids: number[], accepted: boolean): Promise<BreakdownState> {
   const { data } = await client.patch<BreakdownState>(`/api/screenplays/${id}/breakdown/suggestions`, { ids, accepted });
   return data;
+}
+
+// ── the assistant: filmmaking advice with its sources, and improvement ideas ─
+
+export interface AssistantPoint {
+  advice: string;
+  /** The source's own words, copied from the page. */
+  quote: string;
+  source: { url: string; title: string; who: string; publisher: string; readAt: string };
+}
+
+export interface AssistantMessage {
+  id: number;
+  role: 'user' | 'assistant';
+  /** none: no professional source answers it. media: asked for media, which it never makes. idea: sounds like an idea for DeadChat. */
+  kind: 'advice' | 'none' | 'media' | 'idea' | 'other';
+  body: string;
+  points: AssistantPoint[];
+  status: 'queued' | 'running' | 'done' | 'failed';
+  progress: string;
+  createdAt: string;
+}
+
+export interface AssistantState {
+  messages: AssistantMessage[];
+  /** What it would like to ask about the screenplay section now, if it's time. */
+  ask: string | null;
+}
+
+export async function getAssistant(id: number, tab: string): Promise<AssistantState> {
+  const { data } = await client.get<AssistantState>(`/api/screenplays/${id}/assistant`, { params: { tab } });
+  return data;
+}
+
+export async function askAssistant(id: number, tab: string, text: string): Promise<AssistantState> {
+  const { data } = await client.post<AssistantState>(`/api/screenplays/${id}/assistant`, { text }, { params: { tab } });
+  return data;
+}
+
+export async function clearAssistant(id: number, tab: string): Promise<AssistantState> {
+  const { data } = await client.delete<AssistantState>(`/api/screenplays/${id}/assistant`, { params: { tab } });
+  return data;
+}
+
+export async function sendScreenplayIdea(id: number, idea: { body: string; question?: string; tab: string }): Promise<AssistantState> {
+  const { data } = await client.post<AssistantState>(`/api/screenplays/${id}/assistant/feedback`, idea, { params: { tab: idea.tab } });
+  return data;
+}
+
+export async function assistantNotNow(id: number, tab: string): Promise<AssistantState> {
+  const { data } = await client.post<AssistantState>(`/api/screenplays/${id}/assistant/not-now`, undefined, { params: { tab } });
+  return data;
+}
+
+export type IdeaStatus = 'new' | 'planned' | 'done' | 'declined';
+
+export interface ScreenplayIdea {
+  id: number;
+  username: string | null;
+  screenplayTitle: string | null;
+  tab: string;
+  question: string;
+  body: string;
+  status: IdeaStatus;
+  note: string;
+  createdAt: string;
+}
+
+/** Admins only. */
+export async function listScreenplayIdeas(status?: IdeaStatus): Promise<{ feedback: ScreenplayIdea[]; markdown: string }> {
+  const { data } = await client.get<{ feedback: ScreenplayIdea[]; markdown: string }>('/api/screenplays/feedback', { params: { status } });
+  return data;
+}
+
+export async function updateScreenplayIdea(id: number, patch: { status?: IdeaStatus; note?: string }): Promise<void> {
+  await client.patch(`/api/screenplays/feedback/${id}`, patch);
 }

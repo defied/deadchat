@@ -17,6 +17,7 @@ import { resumeHunts } from './services/screenplay/sounds/gatherer';
 import { resumeFinds } from './services/screenplay/finds/finder';
 import { resumeReviews } from './services/screenplay/review';
 import { resumeBreakdowns } from './services/screenplay/breakdown';
+import { resumeAssistant } from './services/screenplay/assistant/assistant';
 import { resumeExamples } from './services/screenplay/examples/examples';
 import { startScheduler } from './services/scheduler';
 import { startInfluencerAutomation } from './services/influencers/automation';
@@ -63,6 +64,7 @@ server.listen(config.port, () => {
     resumeReviews();
     resumeBreakdowns();
     resumeExamples();
+    resumeAssistant();
     startScheduler();
     startInfluencerAutomation();
   } else {
