@@ -708,7 +708,7 @@ export interface FilmAgent {
   id: string;
   name: string;
   role: string;
-  model: 'screenplay' | 'vision' | 'cinema';
+  model: 'screenplay' | 'vision';
   instructions: string;
   format: string;
 }

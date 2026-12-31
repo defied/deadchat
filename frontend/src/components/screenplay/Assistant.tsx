@@ -239,7 +239,7 @@ function Message({ m, ideaSaved, onSaveIdea }: { m: AssistantMessage; ideaSaved:
     <div className="sp-as-reply">
       {own ? (
         <div className="sp-as-own">
-          <small title="Written by the cinema model from its own knowledge. Check anything important.">The assistant’s own answer</small>
+          <small title="Written by the screenplay model from its own knowledge. Check anything important.">The assistant’s own answer</small>
           <ReactMarkdown allowedElements={['p', 'strong', 'em', 'ul', 'ol', 'li', 'br']} unwrapDisallowed>{m.body}</ReactMarkdown>
         </div>
       ) : (

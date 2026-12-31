@@ -1,7 +1,8 @@
 // The screenplay assistant: a chat box that answers questions about any part
 // of filmmaking.
 //
-//   1. A cinema model (ShotVL, never the chat model) answers from what it
+//   1. The screenplay model, told to act as a film professional (a trial of
+//      ShotVL got most lens and schedule sums wrong), answers from what it
 //      knows. That answer always shows, marked as the model's own. For math it
 //      can send sums to a calculator and answer again with the results.
 //   2. DeadChat looks for professionals who say something on it, in the checked
@@ -15,9 +16,8 @@
 
 import db from '../../../db/connection';
 import { agentPrompt, defineAgent, withAgentPrompts } from '../agents';
-import { asString, llmJson, withWaitListener } from '../llm';
+import { asString, llmJson, screenplayModel, withWaitListener } from '../llm';
 import * as store from '../store';
-import { cinemaModel } from './cinemaModel';
 import { calculate, wrongSums } from './calculator';
 import { TOPICS, type Topic } from './library';
 import { pickSentences, pickSources, sourceBlock, toPoints, type Point, type SourceText } from './passages';
@@ -40,7 +40,7 @@ defineAgent({
   id: 'advisor',
   name: 'Cinema advisor',
   role: 'Answers questions in the assistant chat from its own knowledge: advice, recommendations and math. DeadChat then adds quotes and links from professionals. It never creates images, video or audio.',
-  model: 'cinema',
+  model: 'screenplay',
   prompt:
     'You are an experienced film professional helping a filmmaker. Answer whatever they ask: advice on any part of the craft, explanations, math, and specific recommendations such as which lens size, light, set or schedule to use. ' +
     'Your one limit: you do not create multimedia (images, video, animation, music, sound). If they ask you to make some, say so in a sentence and help them plan it in words instead. Questions about media are fine to answer. ' +
@@ -119,7 +119,7 @@ export function askAssistant(screenplayId: number, userId: number, input: unknow
 
 /** Links and picture markup have no place in the model's own words: it can't know that an address is real. */
 export const cleanAnswer = (v: unknown): string =>
-  // ShotVL sometimes answers a sum with a bare number.
+  // Some models answer a sum with a bare number.
   asString(typeof v === 'number' ? String(v) : v, 2500)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(?:https?:\/\/|www\.)\S+/gi, '')
@@ -170,7 +170,7 @@ async function answer(row: Row): Promise<void> {
   const question = before.shift()?.body ?? '';
   const reply = (kind: MessageKind, body: string, points: Point[] = []) => save(row.id, { kind, body, points: JSON.stringify(points), status: 'done', progress: '' });
 
-  const model = cinemaModel();
+  const model = screenplayModel();
   save(row.id, { status: 'running', progress: 'Thinking…' });
   // A short follow-up ("and at night?") only makes sense with the question before it.
   const last = before.find((m) => m.role === 'user')?.body;

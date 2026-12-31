@@ -1,4 +1,4 @@
-// The screenplay assistant: only cinema models, only quotes that exist in a
+// The screenplay assistant: only quotes that exist in a
 // source that was read, never media, and improvement ideas kept for review.
 
 import { test, before, beforeEach } from 'node:test';
@@ -19,7 +19,6 @@ const store = require('../store') as typeof import('../store');
 const { emptyDoc } = require('../types') as typeof import('../types');
 const { updateMediaSettings } = require('../../media/settings') as typeof import('../../media/settings');
 const { LIBRARY, TOPICS, trustedPublisher } = require('./library') as typeof import('./library');
-const { isCinemaModel } = require('./cinemaModel') as typeof import('./cinemaModel');
 const p = require('./passages') as typeof import('./passages');
 const { sourceDeps } = require('./sources') as typeof import('./sources');
 const { calculate, wrongSums } = require('./calculator') as typeof import('./calculator');
@@ -110,7 +109,7 @@ const model = (o: { own?: unknown; points?: (user: string) => unknown }) => {
 };
 const fill = (user: string) => [{ advice: 'Keep the fill light low so shadows stay dark at night.', sentences: [refOf(user, 'keep the fill light low')] }];
 
-test('it answers from its own knowledge, then adds a quote copied word for word, using only the cinema model', async () => {
+test('it answers from its own knowledge, then adds a quote copied word for word, using the screenplay model', async () => {
   model({
     points: (user) => [
       { advice: 'Keep the fill light low so shadows stay dark at night (S3).', sentences: [refOf(user, 'keep the fill light low')] },
@@ -125,7 +124,7 @@ test('it answers from its own knowledge, then adds a quote copied word for word,
   assert.equal(m.points[0].quote, 'For a night interior, keep the fill light low so the shadows stay dark.');
   assert.ok(LIBRARY.some((s) => s.url === m.points[0].source.url && s.who === m.points[0].source.who));
   assert.doesNotMatch(m.points[0].advice, /S3/);
-  assert.deepEqual([...new Set(calls.map((c) => c.model))], ['shotvl:7b']);
+  assert.deepEqual([...new Set(calls.map((c) => c.model))], ['qwen3:30b']);
 });
 
 test('nothing to quote: its own answer still shows, with links to professionals on the subject', async () => {
@@ -172,18 +171,6 @@ test('it searches the web for recent things, when unsure, and when the library h
 test('links the model makes up are taken out of its answer', () => {
   assert.equal(a.cleanAnswer('See [this guide](https://fake.example/x) first. ![p](http://e.example/p.png)'), 'See this guide first. p');
   assert.doesNotMatch(a.cleanAnswer('Go to https://fake.example now'), /fake/);
-});
-
-test('it never falls back to a model that isn’t made for cinema', async () => {
-  assert.ok(isCinemaModel('hf.co/Vchitect/ShotVL-7B:Q4_K_M'));
-  assert.ok(!isCinemaModel('qwen2.5vl:7b'));
-  for (const model of [null, 'qwen3:30b']) {
-    updateMediaSettings({ shotCheckModel: model });
-    const m = await ask('How do I light a night interior?');
-    assert.equal(m.status, 'failed');
-    assert.match(m.body, /cinema model/);
-  }
-  assert.equal(calls.length, 0);
 });
 
 test('no wording is refused: every question reaches the model, whose instructions carry the one limit', async () => {
